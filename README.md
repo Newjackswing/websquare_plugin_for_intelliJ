@@ -15,7 +15,7 @@
 
 WebSquare5 화면 XML 을 IntelliJ IDEA 2025.3 에서 편집하는 플러그인입니다.
 Eclipse WebSquare Studio 플러그인을 IntelliJ 용으로 다시 만들었습니다.
-IntelliJ IDEA 2025.3 버전에서만 테스트를 진행하여, 이외 버전에서 생기는 문제는 Issue 에 남겨주세요.
+IntelliJ IDEA 2025.3 버전에서만 테스트를 진행하여 이외 버전에서 생기는 문제는 Issue 에 남겨주세요.
 
 설치·빌드 자세한 안내는 [INSTALL-ko.md](INSTALL-ko.md) 에 있습니다.
 
