@@ -5,6 +5,7 @@ import com.intellij.ide.DataManager;
 import com.intellij.ide.ui.LafManagerListener;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
@@ -73,6 +74,8 @@ public final class WsDesignerPanel implements Disposable {
     private final @Nullable Document document;
     private final JBPanel<?> root = new JBPanel<>(new BorderLayout());
     private final Alarm alarm;
+    /** 떠 있는 팝업 창(모달, 하나만). JCEF 스레드에서도 읽습니다. */
+    private volatile @Nullable WsPopupWindow activePopup;
 
     /** 웹뷰가 "이건 IDE 가 되돌려야 한다" 고 알려 올 때 부릅니다. */
     private @Nullable java.util.function.Consumer<Boolean> ideUndo;
@@ -111,8 +114,16 @@ public final class WsDesignerPanel implements Disposable {
         JBCefJSQuery q = JBCefJSQuery.create((JBCefBrowserBase) b);
         query = q;
         Disposer.register(this, q);
+        // 팝업 창(모달)이 떠 있으면 그 모달 상태로 돌립니다. 아니면 팝업에서 한 편집이
+        // 창이 닫힐 때까지 멈춰 팝업이 답(popupAck)을 영영 못 받습니다.
         q.addHandler(payload -> {
-            ApplicationManager.getApplication().invokeLater(() -> onMessage(payload));
+            WsPopupWindow p = activePopup;
+            ModalityState ms = p == null ? null : p.modality();
+            if (ms != null) {
+                ApplicationManager.getApplication().invokeLater(() -> onMessage(payload), ms);
+            } else {
+                ApplicationManager.getApplication().invokeLater(() -> onMessage(payload));
+            }
             return null;
         });
 
@@ -130,7 +141,8 @@ public final class WsDesignerPanel implements Disposable {
                 alarm.cancelAllRequests();
                 // 밖에서 바뀐 것(Source 탭 입력, IDE 되돌리기)을 웹뷰에 반영합니다.
                 // 되돌리기가 바로 보여야 하므로 짧게 묶습니다.
-                alarm.addRequest(() -> sendDocument(false), 80);
+                // 읽고 웹뷰로 보내기만 합니다. 팝업 창(모달)이 떠 있어도 돌아야 팝업이 바뀐 문서를 받습니다.
+                alarm.addRequest(() -> sendDocument(false), 80, ModalityState.any());
             }
         }, this);
 
@@ -182,6 +194,11 @@ public final class WsDesignerPanel implements Disposable {
             return;
         }
         exec("if (window.__wsUndo) { window.__wsUndo(" + redo + "); }");
+    }
+
+    /** 고른 컴포넌트의 부모를 고릅니다(Ctrl+P). */
+    public void selectParent() {
+        if (bridgeReady) exec("if (window.__wsSelectParent) { window.__wsSelectParent(); }");
     }
 
     public @Nullable JComponent getPreferredFocusedComponent() {
@@ -302,7 +319,12 @@ public final class WsDesignerPanel implements Disposable {
 
     /** IntelliJ 테마를 VS Code CSS 변수로 심습니다. 없으면 전부 검정으로 떨어집니다. */
     private void applyTheme() {
-        exec("(function(){var s=document.getElementById('ws-theme');"
+        exec(themeJs());
+        for (WsPopupWindow p : livePopups()) p.applyTheme(themeJs());
+    }
+
+    private static String themeJs() {
+        return ("(function(){var s=document.getElementById('ws-theme');"
                 + "if(!s){s=document.createElement('style');s.id='ws-theme';"
                 + "document.head.appendChild(s);}"
                 + "s.textContent=" + WsJson.str(WsTheme.cssVariables()) + ";"
@@ -573,6 +595,16 @@ public final class WsDesignerPanel implements Disposable {
                             DataManager.getInstance().getDataContext(b.getComponent()));
                 }
             }
+            case "nativeMenu" -> showNativeMenu(m);
+            case "popOut" -> openPopupWindow(m);
+            case "popupRelay" -> {
+                String msg = WsJson.write(m.get("msg"));
+                for (WsPopupWindow p : livePopups()) p.deliver(msg);
+            }
+            // 디자이너 저장소가 바뀌었습니다(문서 등). 떠 있는 팝업 창들도 같은 값으로.
+            case "popupSync" -> {
+                for (WsPopupWindow p : livePopups()) p.deliver(payload);
+            }
             case "warn" -> LOG.warn("웹뷰: " + Json.asString(m.get("message")));
             case "toast" -> LOG.info("웹뷰: " + Json.asString(m.get("message")));
             default ->
@@ -580,6 +612,161 @@ public final class WsDesignerPanel implements Disposable {
                     LOG.info("[WebSquare] 아직 처리하지 않는 메시지: " + type
                             + "  " + abbreviate(payload));
         }
+    }
+
+    // ---------- 웹뷰 메뉴를 Swing 으로 ----------
+
+    /**
+     * 웹뷰의 우클릭·설정 메뉴를 Swing 팝업으로 띄웁니다. 웹뷰 DOM 은 브라우저 영역
+     * 밖에 그릴 수 없어서, 디자인 탭이 작으면 메뉴가 잘렸습니다. Swing 팝업은 창
+     * 밖으로도 나갑니다. 항목 모양은 웹뷰가 숨긴 DOM 에서 읽어 보내고, 고른 항목은
+     * 번호로 돌려주면 웹뷰가 그 버튼을 누릅니다. 닫기만 하면 id 없이 돌려줍니다.
+     */
+    private void showNativeMenu(Map<String, Object> m) {
+        JBCefBrowser b = browser;
+        int token = Json.asInt(m.get("token"), 0);
+        if (b == null) return;
+        JComponent comp = b.getComponent();
+        boolean[] done = {false};
+        java.util.function.IntConsumer reply = id -> {
+            if (done[0]) return;
+            done[0] = true;
+            WsJson r = WsJson.obj().put("type", "nativeMenuResult").put("token", token);
+            if (id >= 0) r.put("id", id);
+            post(r.done());
+        };
+        JPopupMenu popup = new com.intellij.openapi.ui.JBPopupMenu();
+        fillNativeMenu(popup, Json.asList(m.get("items")), reply);
+        if (popup.getComponentCount() == 0 || !comp.isShowing()) {
+            reply.accept(-1);
+            return;
+        }
+        popup.addPopupMenuListener(new javax.swing.event.PopupMenuListener() {
+            @Override public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) { }
+            @Override public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {
+                // 항목을 누른 경우 actionPerformed 가 뒤에 오므로 한 박자 늦춰 확인합니다.
+                SwingUtilities.invokeLater(() -> reply.accept(-1));
+            }
+            @Override public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) { }
+        });
+
+        // CSS 픽셀 → 컴포넌트 픽셀. 확대·HiDPI 를 따로 계산하지 않고 실제 폭의 비로 맞춥니다.
+        double css = Json.asDouble(m.get("viewWidth"), 0);
+        double k = css > 0 && comp.getWidth() > 0 ? comp.getWidth() / css : 1;
+        double x = Json.asDouble(m.get("x"), 0) * k, y = Json.asDouble(m.get("y"), 0) * k;
+        double w = Json.asDouble(m.get("w"), 0) * k, h = Json.asDouble(m.get("h"), 0) * k;
+        String placement = String.valueOf(Json.asString(m.get("placement")));
+        Dimension size = popup.getPreferredSize();
+        int px = (int) Math.round(x), py = (int) Math.round(y);
+        if (w > 0 || h > 0) {
+            if (placement.startsWith("right")) {
+                px = (int) Math.round(x + w);
+            } else {
+                py = (int) Math.round(y + h + 2);
+                if (placement.endsWith("end")) px = (int) Math.round(x + w) - size.width;
+            }
+        }
+        popup.show(comp, px, py);
+    }
+
+    // ---------- 팝업을 따로 된 창으로 ----------
+
+    /** 떠 있는 팝업 창. 팝업마다 열쇠(key)가 있어 같은 팝업은 창 하나만. */
+    private final Map<String, WsPopupWindow> popupWindows = new LinkedHashMap<>();
+
+    private List<WsPopupWindow> livePopups() {
+        popupWindows.values().removeIf(WsPopupWindow::isDisposed);
+        return new ArrayList<>(popupWindows.values());
+    }
+
+    /** 팝업 창 수를 웹뷰에 알립니다. 없으면 웹뷰는 저장소가 바뀌어도 보내지 않습니다. */
+    private void sendPopupCount() {
+        post("{\"type\":\"popupWindows\",\"count\":" + livePopups().size() + "}");
+    }
+
+    /**
+     * 디자인 탭의 팝업을 따로 된 창(모달)으로 띄웁니다. 창은 하나만: 떠 있으면 그 창을 앞으로.
+     * 창이 닫힐 때까지 돌아오지 않습니다. 웹뷰는 답(popupWindows)을 받을 때까지 새 창을 청하지 않습니다.
+     */
+    private void openPopupWindow(Map<String, Object> m) {
+        JBCefBrowser b = browser;
+        String popup = Json.asString(m.get("popup"));
+        List<WsPopupWindow> live = livePopups();
+        if (!live.isEmpty()) {
+            live.get(0).toFront();
+            sendPopupCount();
+            return;
+        }
+        if (b == null || popup == null || !b.getComponent().isShowing()) {
+            sendPopupCount();
+            return;
+        }
+        String key = String.valueOf(Json.asString(m.get("key")));
+        JComponent comp = b.getComponent();
+        double css = Json.asDouble(m.get("viewWidth"), 0);
+        double k = css > 0 && comp.getWidth() > 0 ? comp.getWidth() / css : 1;
+        WsPopupWindow w = new WsPopupWindow(comp, popup, m.get("props"), m.get("state"), k,
+                raw -> exec("if (window.__wsRelay) window.__wsRelay(" + WsJson.str(raw) + ");"),
+                this::post,
+                themeJs());
+        popupWindows.put(key, w);
+        activePopup = w;
+        Disposer.register(this, w);
+        Disposer.register(w, () -> {
+            if (activePopup == w) activePopup = null;
+            ApplicationManager.getApplication().invokeLater(this::sendPopupCount, ModalityState.any());
+        });
+        sendPopupCount();
+        w.show();
+    }
+
+    private static void fillNativeMenu(JComponent menu, @Nullable List<Object> items,
+                                       java.util.function.IntConsumer reply) {
+        if (items == null) return;
+        for (Object o : items) {
+            Map<String, Object> it = Json.asMap(o);
+            if (it == null) continue;
+            String kind = String.valueOf(Json.asString(it.get("kind")));
+            String label = Json.asString(it.get("label"));
+            switch (kind) {
+                case "sep" -> {
+                    if (menu instanceof JPopupMenu p) p.addSeparator();
+                    else if (menu instanceof JMenu j) j.addSeparator();
+                }
+                case "hint" -> {
+                    JMenuItem hint = new com.intellij.openapi.ui.JBMenuItem(label == null ? "" : label);
+                    hint.setEnabled(false);
+                    menu.add(hint);
+                }
+                case "sub" -> {
+                    JMenu sub = new JMenu();
+                    sub.setText(label == null ? "" : label);
+                    fillNativeMenu(sub, Json.asList(it.get("items")), reply);
+                    menu.add(sub);
+                }
+                case "item" -> {
+                    int id = Json.asInt(it.get("id"), -1);
+                    String hint = Json.asString(it.get("hint"));
+                    String text = hint == null || hint.isBlank() ? (label == null ? "" : label)
+                            : "<html>" + escapeHtml(label == null ? "" : label)
+                            + "&nbsp;&nbsp;&nbsp;<font color='gray'>" + escapeHtml(hint) + "</font></html>";
+                    Object checked = it.get("checked");
+                    JMenuItem item = checked instanceof Boolean c
+                            ? new JCheckBoxMenuItem(text, c)
+                            : new com.intellij.openapi.ui.JBMenuItem(text);
+                    item.setEnabled(!Boolean.TRUE.equals(it.get("disabled")));
+                    String tip = Json.asString(it.get("tooltip"));
+                    if (tip != null && !tip.isBlank()) item.setToolTipText(tip);
+                    item.addActionListener(e -> reply.accept(id));
+                    menu.add(item);
+                }
+                default -> { }
+            }
+        }
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     /**

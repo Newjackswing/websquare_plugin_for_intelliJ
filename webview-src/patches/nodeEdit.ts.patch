@@ -1,0 +1,13 @@
+diff --git a/src/core/nodeEdit.ts b/src/core/nodeEdit.ts
+index 4aca437..5c775e3 100644
+--- a/src/core/nodeEdit.ts
++++ b/src/core/nodeEdit.ts
+@@ -140,7 +140,7 @@ function nodeChanges(text: string, root: XmlNode, msg: NodeEdit): TextEdit[] | u
+ 		case 'addData': return [addDataNode(text, root, node, msg.kind)];
+ 		case 'addSubmission': return [addSubmissionNode(text, root, node, msg.fields)];
+ 		case 'addGridPart': return msg.part === 'column' || msg.part === 'columnLeft' ? addGridColumn(text, root, node, msg.at, msg.part === 'columnLeft' ? 'left' : 'right')
+-			: [msg.part === 'row' ? addGridRow(text, root, node, msg.at) : addGridPart(text, root, node, msg.part)];
++			: [msg.part === 'row' ? addGridRow(text, root, node, msg.at, msg.before) : addGridPart(text, root, node, msg.part)];
+ 		case 'bindGrid': {
+ 			const list = find(msg.list);
+ 			return list && one(bindGridView(text, root, node, list, msg.mode, msg.extras));

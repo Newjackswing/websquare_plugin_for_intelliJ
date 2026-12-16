@@ -1,0 +1,20 @@
+diff --git a/src/webview/ui/palette.tsx b/src/webview/ui/palette.tsx
+index bf2d4e4..bd9bc9e 100644
+--- a/src/webview/ui/palette.tsx
++++ b/src/webview/ui/palette.tsx
+@@ -65,8 +65,13 @@ export function PalettePane() {
+ 					if (index !== undefined && !path) { return; }
+ 					const target = insertTarget(doc.root, path);
+ 					if (!target) { useEditorStore.setState({ toast: { message: 'body가 없는 화면이라 넣을 수 없습니다.', key: Date.now() } }); return; }
+-					setMenu({ anchor: e.currentTarget, request: { type: 'insertComponent', ...payload(def), index },
+-						positions: insertPositions(target) });
++					const positions = insertPositions(target);
++					// IntelliJ: 자리 고르는 메뉴 없이 바로 넣는다 — 고른 것이 컨테이너(또는 body)면 하위 맨 뒤, 아니면 뒤
++					if ((window as unknown as { __wsNativeMenu?: boolean }).__wsNativeMenu) {
++						post({ type: 'insertComponent', ...payload(def), index, position: positions.includes('inside') ? 'inside' : 'after' });
++						return;
++					}
++					setMenu({ anchor: e.currentTarget, request: { type: 'insertComponent', ...payload(def), index }, positions });
+ 				}}
+ 				onDragStart={e => { setMenu(undefined); if (!doc) { e.preventDefault(); return; } e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(PALETTE_MIME, JSON.stringify(payload(def))); setDragGhost(e.dataTransfer, icon, def.display ?? def.id); }}>
+ 				<span className={`codicon codicon-${icon}`} aria-hidden="true" /><span>{def.display}</span>

@@ -62,7 +62,12 @@ let udcs = new Set<string>();
 let engineRoot: string | undefined;
 let detected: string[] = [];
 
-const toWebview = (msg: ToWebview) => window.postMessage(msg, '*');
+/** 따로 된 팝업 창(IntelliJ)에도 보내야 하는 답. 플러그인이 열린 팝업 창으로 넘긴다(없으면 버린다). */
+const POPUP_RELAY = new Set<string>(['popupAck']);
+const toWebview = (msg: ToWebview) => {
+	window.postMessage(msg, '*');
+	if (POPUP_RELAY.has(msg.type)) { toJava(JSON.stringify({ type: 'popupRelay', msg })); }
+};
 
 /**
  * 플러그인이 고른 코드 편집기 테마를 적용한다.
@@ -995,6 +1000,8 @@ let pump: ((s: string) => void) | undefined;
 });
 
 pump = fromWebviewMessage;
+// 따로 된 팝업 창이 보낸 메시지: 이 웹뷰가 보낸 것처럼 처리한다(플러그인이 넘겨 준다)
+(window as unknown as { __wsRelay: (raw: string) => void }).__wsRelay = raw => fromWebviewMessage(raw);
 for (const q of queued.splice(0)) { pump(q); }
 
 window.__wsHostReady = () => { void boot(); };

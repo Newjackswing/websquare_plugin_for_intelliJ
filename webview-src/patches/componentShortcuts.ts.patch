@@ -1,0 +1,30 @@
+diff --git a/src/webview/componentShortcuts.ts b/src/webview/componentShortcuts.ts
+index d356ff7..e7d63cb 100644
+--- a/src/webview/componentShortcuts.ts
++++ b/src/webview/componentShortcuts.ts
+@@ -31,6 +31,11 @@ export function useComponentShortcuts() {
+ 			if (e.key === 'F2' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !inEditable(e) && lastPressedIn('.canvas-host') && useEditorStore.getState().selectParent()) {
+ 				e.preventDefault();
+ 			}
++			// Ctrl+P(IntelliJ 판): 부모 선택. 입력칸·코드 편집기 안에서는 쉰다
++			if ((e.key === 'p' || e.key === 'P') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !inEditable(e)) {
++				e.preventDefault();
++				useEditorStore.getState().selectParent();
++			}
+ 			// 포커스가 아무 데도 없을 때(VS Code가 웹뷰로 돌아오며 body에 둔 경우) Space·PageUp/Down으로 브라우저가 스크롤하지 않게
+ 			if (e.target === document.body && [' ', 'PageDown', 'PageUp'].includes(e.key) && !e.defaultPrevented) {
+ 				e.preventDefault();
+@@ -42,6 +47,13 @@ export function useComponentShortcuts() {
+ 		document.addEventListener('cut', onClip, true);
+ 		document.addEventListener('paste', onClip, true);
+ 		window.addEventListener('keydown', onKey);
++		// IntelliJ 가 Ctrl+P 를 먼저 가져가면 호스트가 이걸 부른다
++		const w = window as unknown as { __wsSelectParent?: () => void };
++		w.__wsSelectParent = () => {
++			const el = document.activeElement as HTMLElement | null;
++			if (el?.closest?.('input, textarea, select, [contenteditable], .code-editor') && !el.closest('[data-wse]')) { return; }
++			useEditorStore.getState().selectParent();
++		};
+ 		return () => {
+ 			document.removeEventListener('copy', onClip, true);
+ 			document.removeEventListener('cut', onClip, true);

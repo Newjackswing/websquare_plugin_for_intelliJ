@@ -113,7 +113,8 @@ src/main/java/com/websquare/idea/
             WsTheme(IntelliJ 테마 → --vscode-* 변수), WsLinks, WsAutoLink,
             WsCallChain(action → 메서드 → 쿼리 흐름), WsJavaText(자바·매퍼 XML 글자 분석),
             WsLinkStore(화면별 연결, 프로젝트 workspace.xml), WsViewStore(설정 저장),
-            WsOpen, WsJson, WsDevtoolsAction
+            WsOpen, WsJson, WsDevtoolsAction,
+            WsPopupWindow(디자인 탭 팝업을 따로 된 창으로)
   lang/     WsScriptInjector(CDATA 에 JS 주입), WsActionGotoHandler,
             자동완성 기여자들
 src/main/resources/

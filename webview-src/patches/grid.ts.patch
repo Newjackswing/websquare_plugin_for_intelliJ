@@ -1,0 +1,25 @@
+diff --git a/src/core/grid.ts b/src/core/grid.ts
+index 46ce12b..76760eb 100644
+--- a/src/core/grid.ts
++++ b/src/core/grid.ts
+@@ -122,14 +122,18 @@ export function addGridColumn(text: string, root: XmlNode, grid: XmlNode, at?: n
+ 	});
+ }
+ 
+-export function addGridRow(text: string, root: XmlNode, grid: XmlNode, at?: number): TextEdit {
++/** before: 누른 row 의 위에(없으면 아래에) */
++export function addGridRow(text: string, root: XmlNode, grid: XmlNode, at?: number, before = false): TextEdit {
+ 	const g = gridContext(text, root, grid);
+ 	const ref = g.sections().flatMap(g.rowsOf).find(r => r.index === at || r.children.some(c => c.index === at)) ?? g.rowsOf(g.all('gBody')[0]).at(-1);
+ 	if (!ref) { throw new Error('gBody row가 없습니다. dataList를 먼저 바인딩해 주세요.'); }
+ 	const indent = indentOf(text, ref);
+ 	const count = Math.max(1, g.columnsOf(ref).length);
+ 	const cols = Array.from({ length: count }, () => `${g.eol}${indent}\t${g.column(`id="${g.nextId('column')}"`)}`).join('');
+-	return { start: ref.end, end: ref.end, replacement: `${g.eol}${indent}<${g.p}row id="${g.nextId('row')}">${cols}${g.eol}${indent}</${g.p}row>` };
++	const row = `<${g.p}row id="${g.nextId('row')}">${cols}${g.eol}${indent}</${g.p}row>`;
++	// 위에: 누른 row 의 여는 태그 자리(들여쓰기 뒤)에 새 row 와 줄바꿈·같은 들여쓰기를 넣는다
++	return before ? { start: ref.start, end: ref.start, replacement: `${row}${g.eol}${indent}` }
++		: { start: ref.end, end: ref.end, replacement: `${g.eol}${indent}${row}` };
+ }
+ 
+ export function bindGridView(text: string, root: XmlNode, grid: XmlNode, list: XmlNode, mode: GridBindMode, extras: GridExtras = {}): TextEdit | undefined {

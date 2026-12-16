@@ -47,6 +47,10 @@ public final class Json {
         return o instanceof Number n ? (int) n.doubleValue() : fallback;
     }
 
+    public static double asDouble(@Nullable Object o, double fallback) {
+        return o instanceof Number n ? n.doubleValue() : fallback;
+    }
+
     public static long asLong(@Nullable Object o, long fallback) {
         return o instanceof Number n ? (long) n.doubleValue() : fallback;
     }

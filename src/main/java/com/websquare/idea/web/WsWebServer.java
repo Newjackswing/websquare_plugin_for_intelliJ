@@ -113,6 +113,11 @@ public final class WsWebServer implements Disposable {
         return base() + "/index.html";
     }
 
+    /** 따로 된 팝업 창의 페이지. 호스트 번들(host.js) 없이 웹뷰만 띄웁니다. */
+    public String popupUrl() {
+        return base() + "/popup.html";
+    }
+
     public String base() {
         return "http://127.0.0.1:" + port + "/" + token;
     }
@@ -173,6 +178,10 @@ public final class WsWebServer implements Disposable {
 
             if (rest.equals("/index.html")) {
                 send(ex, 200, TYPES.get("html"), indexHtml().getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            if (rest.equals("/popup.html")) {
+                send(ex, 200, TYPES.get("html"), popupHtml().getBytes(StandardCharsets.UTF_8));
                 return;
             }
             if (rest.equals("/fs")) {
@@ -554,6 +563,12 @@ public final class WsWebServer implements Disposable {
                 <script>
                 (function () {
                   window.__wsQueue = [];
+                  // 메뉴는 Swing 팝업으로(웹뷰 영역 밖으로 나가게). menu.tsx 가 봅니다.
+                  window.__wsNativeMenu = true;
+                  // 팝업은 따로 된 창으로(WsPopupWindow). main.tsx 가 봅니다.
+                  window.__wsNativePopup = true;
+                  // 내장 브라우저(JCEF OSR)는 HTML 끌기를 시작하지 못합니다 → 포인터로 흉내(dragPolyfill.ts)
+                  window.__wsSyntheticDrag = true;
                   window.acquireVsCodeApi = function () {
                     return {
                       postMessage: function (msg) {
@@ -594,6 +609,17 @@ public final class WsWebServer implements Disposable {
                 </body>
                 </html>
                 """;
+    }
+
+    /**
+     * 따로 된 팝업 창(WsPopupWindow)의 페이지. index.html 과 같되 호스트 번들이 없고,
+     * 웹뷰는 팝업 하나만 그리는 모드(__wsPopupWindow)로 뜹니다. 메시지는 자바가
+     * 디자이너의 호스트로 넘깁니다.
+     */
+    private String popupHtml() {
+        return indexHtml()
+                .replace("<script src=\"host.js\"></script>\n", "")
+                .replace("window.__wsQueue = [];", "window.__wsQueue = []; window.__wsPopupWindow = true;");
     }
 
     @Override

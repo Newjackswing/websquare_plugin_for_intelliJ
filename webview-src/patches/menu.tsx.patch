@@ -1,0 +1,109 @@
+diff --git a/src/webview/ui/menu.tsx b/src/webview/ui/menu.tsx
+index 726e109..c93890f 100644
+--- a/src/webview/ui/menu.tsx
++++ b/src/webview/ui/menu.tsx
+@@ -1,12 +1,90 @@
+ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+ import type { Placement } from '@floating-ui/dom';
+ import { pointAt, useFloating } from './floating';
++import { post } from '../store';
++import type { ToExtension } from '../../core/protocol';
++
++/**
++ * IntelliJ 안에서는 메뉴를 Swing 팝업으로 띄운다(웹뷰 영역 밖으로 나갈 수 있게).
++ * 항목은 평소처럼 숨긴 DOM 에 그려 두고, 그 모양을 읽어 보낸 뒤 고른 항목의 버튼을 누른다.
++ * 호스트가 없으면(__wsNativeMenu 가 없으면) 예전 DOM 메뉴 그대로.
++ */
++const nativeMenu = () => !!(window as unknown as { __wsNativeMenu?: boolean }).__wsNativeMenu;
++
++type NativeItem =
++	| { kind: 'item'; id: number; label: string; hint?: string; tooltip?: string; disabled?: boolean; checked?: boolean }
++	| { kind: 'sub'; label: string; items: NativeItem[] }
++	| { kind: 'sep' }
++	| { kind: 'hint'; label: string };
++
++function readItems(el: Element, buttons: HTMLButtonElement[]): NativeItem[] {
++	const out: NativeItem[] = [];
++	for (const child of el.children) {
++		if (child instanceof HTMLElement && child.dataset.submenu !== undefined) {
++			const items = readItems(child, buttons);
++			out.push({ kind: 'sub', label: child.dataset.submenu, items: items.length ? items : [{ kind: 'hint', label: '(없음)' }] });
++		} else if (child instanceof HTMLButtonElement) {
++			const copy = child.cloneNode(true) as HTMLElement;
++			const hints = [...copy.querySelectorAll('.menu-hint, kbd')].map(h => { h.remove(); return h.textContent?.trim() ?? ''; }).filter(Boolean);
++			const role = child.getAttribute('role');
++			buttons.push(child);
++			out.push({
++				kind: 'item', id: buttons.length - 1, label: copy.textContent?.trim() ?? '',
++				hint: hints.join(' ') || undefined, tooltip: child.title || undefined, disabled: child.disabled || undefined,
++				checked: role === 'menuitemcheckbox' || role === 'menuitemradio' ? child.getAttribute('aria-checked') === 'true' : undefined,
++			});
++		} else if (child.classList.contains('menu-separator')) {
++			if (out.length && out[out.length - 1].kind !== 'sep') { out.push({ kind: 'sep' }); }
++		} else if (child.classList.contains('menu-hint')) {
++			out.push({ kind: 'hint', label: child.textContent?.trim() ?? '' });
++		} else {
++			out.push(...readItems(child, buttons));
++		}
++	}
++	while (out.length && out[out.length - 1].kind === 'sep') { out.pop(); }
++	return out;
++}
++
++let nativeToken = 0;
++
++function NativeMenu({ x, y, anchor, placement, onClose, children }: { x: number; y: number; anchor?: Element; placement: Placement; onClose(): void; children: ReactNode }) {
++	const ref = useRef<HTMLDivElement>(null);
++	const close = useRef(onClose);
++	close.current = onClose;
++	useEffect(() => {
++		const buttons: HTMLButtonElement[] = [];
++		const items = ref.current ? readItems(ref.current, buttons) : [];
++		const token = ++nativeToken;
++		let at = { x, y, w: 0, h: 0 };
++		if (anchor) { const r = anchor.getBoundingClientRect(); at = { x: r.left, y: r.top, w: r.width, h: r.height }; }
++		const onMessage = (e: MessageEvent) => {
++			const m = e.data as { type?: string; token?: number; id?: number | null };
++			if (m?.type !== 'nativeMenuResult' || m.token !== token) { return; }
++			window.removeEventListener('message', onMessage);
++			const button = typeof m.id === 'number' ? buttons[m.id] : undefined;
++			if (button && !button.disabled) { button.click(); }
++			close.current();
++		};
++		window.addEventListener('message', onMessage);
++		post({ type: 'nativeMenu', token, items, ...at, placement, viewWidth: window.innerWidth } as unknown as ToExtension);
++		return () => window.removeEventListener('message', onMessage);
++		// 한 번 띄운 메뉴는 그대로 둔다(다시 그려도 Swing 메뉴는 그대로)
++		// eslint-disable-next-line react-hooks/exhaustive-deps
++	}, []);
++	return <div ref={ref} role="menu" aria-hidden="true" style={{ position: 'fixed', left: -10000, top: 0, visibility: 'hidden', pointerEvents: 'none' }}>{children}</div>;
++}
+ 
+ /**
+  * 우클릭 메뉴: (x, y)에서 열고 화면 밖이면 뒤집거나 밀어 넣는다. 첫 항목에 포커스, 바깥 클릭·Esc로 닫힘.
+  * anchor(버튼)가 있으면 그 요소에 붙는다(아래 공간이 없으면 버튼 위로, 버튼을 덮지 않게)
+  */
+-export function Menu({ x = 0, y = 0, anchor, placement = 'bottom-start', onClose, children }: { x?: number; y?: number; anchor?: Element; placement?: Placement; onClose(): void; children: ReactNode }) {
++export function Menu(props: { x?: number; y?: number; anchor?: Element; placement?: Placement; onClose(): void; children: ReactNode }) {
++	return nativeMenu()
++		? <NativeMenu x={props.x ?? 0} y={props.y ?? 0} anchor={props.anchor} placement={props.placement ?? 'bottom-start'} onClose={props.onClose}>{props.children}</NativeMenu>
++		: <DomMenu {...props} />;
++}
++
++function DomMenu({ x = 0, y = 0, anchor, placement = 'bottom-start', onClose, children }: { x?: number; y?: number; anchor?: Element; placement?: Placement; onClose(): void; children: ReactNode }) {
+ 	const { ref, style, placed } = useFloating<HTMLDivElement>(useMemo(() => anchor ?? pointAt(x, y), [anchor, x, y]), placement, anchor ? 2 : 0);
+ 	const close = useRef(onClose);
+ 	close.current = onClose;
+@@ -26,7 +104,11 @@ export function Menu({ x = 0, y = 0, anchor, placement = 'bottom-start', onClose
+ }
+ 
+ /** 부모 메뉴 안에 두어 바깥 클릭·Esc 닫기를 함께 처리한다. */
+-export function Submenu({ label, children }: { label: string; children: ReactNode }) {
++export function Submenu(props: { label: string; children: ReactNode }) {
++	return nativeMenu() ? <div data-submenu={props.label}>{props.children}</div> : <DomSubmenu {...props} />;
++}
++
++function DomSubmenu({ label, children }: { label: string; children: ReactNode }) {
+ 	const trigger = useRef<HTMLButtonElement>(null);
+ 	const [open, setOpen] = useState(false);
+ 	const keyboard = useRef(false);
