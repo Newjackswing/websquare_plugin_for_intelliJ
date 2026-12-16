@@ -1,0 +1,21 @@
+diff --git a/src/webview/ui/jsApiPane.tsx b/src/webview/ui/jsApiPane.tsx
+index fe04c73..2ae9d48 100644
+--- a/src/webview/ui/jsApiPane.tsx
++++ b/src/webview/ui/jsApiPane.tsx
+@@ -290,7 +290,6 @@ export function JsApiPane({ view, canInsert, onClose, onInsertScript }: {
+ 				<div className="jsapi-filters">
+ 					<div className="segmented jsapi-seg" role="radiogroup" aria-label="API 종류">
+ 						<button type="button" role="radio" aria-checked={source === 'common'} onClick={() => view.setSource('common')}>공통 JS</button>
+-						<button type="button" role="radio" aria-checked={source === 'ws'} onClick={() => view.setSource('ws')}>WS API</button>
+ 					</div>
+ 					{source === 'common' && (
+ 						<div className="segmented jsapi-seg" role="radiogroup" aria-label="묶기 기준">
+@@ -310,7 +309,7 @@ export function JsApiPane({ view, canInsert, onClose, onInsertScript }: {
+ 				{loading ? (
+ 					<EmptyState kind="loading">불러오는 중…</EmptyState>
+ 				) : !activeItems.length ? (
+-					<EmptyState hint={source === 'common' ? 'websquare/config.xml의 <engine><module>에 등록된 공통 JS를 표시합니다.' : 'WebSquare API 문서 폴더를 설정하면 여기에 표시됩니다.'}>
++					<EmptyState hint={source === 'common' ? 'websquare/config.xml의 <engine><module>과 화면의 <script src>로 불러온 JS를 표시합니다.' : 'WebSquare API 문서 폴더를 설정하면 여기에 표시됩니다.'}>
+ 						{source === 'common' ? '등록된 공통 JS가 없습니다' : 'WebSquare API가 없습니다'}
+ 					</EmptyState>
+ 				) : (

@@ -1,0 +1,9 @@
+.gradle/
+build/
+.idea/
+*.iml
+out/
+.websquare/
+build-log.txt
+.gradle-dist/
+.intellijPlatform/

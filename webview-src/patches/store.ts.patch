@@ -1,0 +1,22 @@
+diff --git a/src/webview/store.ts b/src/webview/store.ts
+index 742753f..ac82c8a 100644
+--- a/src/webview/store.ts
++++ b/src/webview/store.ts
+@@ -1,6 +1,6 @@
+ import { create } from 'zustand';
+ import type { CodeTarget, ImageAsset, LinkState, PanelFont, TabPosition, ToExtension, ToWebview, XmlElementSpec } from '../core/protocol';
+-import { DEFAULT_LINK_EXTS, DEFAULT_LINK_TABS, type LinkTab } from '../core/links';
++import { DEFAULT_LINK_EXTS, type LinkTab } from '../core/links';
+ import type { CodeThemeState } from '../core/codeTheme';
+ import type { SiblingLink } from '../core/linkSuggest';
+ import type { Blame } from '../core/blame';
+@@ -204,7 +204,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
+ 	selected: undefined,
+ 	extra: [],
+ 	links: {},
+-	linkTabs: DEFAULT_LINK_TABS,
++	// IntelliJ 판: 연결 탭은 IntelliJ 하단 탭(+ 연결)이 맡는다. 웹뷰 탭바에는 두지 않는다.
++	linkTabs: [],
+ 	codeTheme: { theme: 'vscode' },
+ 	codeOptions: DEFAULT_CODE_OPTIONS,
+ 	gitBases: {},

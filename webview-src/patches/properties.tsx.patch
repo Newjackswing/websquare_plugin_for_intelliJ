@@ -1,0 +1,104 @@
+diff --git a/src/webview/ui/properties.tsx b/src/webview/ui/properties.tsx
+index 73b3f9a..ee72f79 100644
+--- a/src/webview/ui/properties.tsx
++++ b/src/webview/ui/properties.tsx
+@@ -57,7 +57,45 @@ function eventGroups(node: XmlNode, def?: ComponentDef): RowGroup[] {
+ 
+ const sortGroups = (groups: Map<string, RowGroup>) => [...groups.values()]
+ 	.sort((a, b) => a.order - b.order)
+-	.map(g => ({ ...g, rows: g.rows.sort((a, b) => a.name.localeCompare(b.name)) }));
++	.map(g => ({ ...g, rows: [...g.rows] }));
++
++/** 키·밸류 정렬. 고르지 않으면(undefined) 정의 순서에 값 있는 줄만 위로 올린다 */
++export interface KvSort { field: 'name' | 'value'; dir: 'asc' | 'desc' }
++
++/** 누를 때마다 오름차순 → 내림차순 → 정렬 없음 */
++const nextSort = (current: KvSort | undefined, field: KvSort['field']): KvSort | undefined =>
++	current?.field !== field ? { field, dir: 'asc' }
++		: current.dir === 'asc' ? { field, dir: 'desc' }
++			: undefined;
++
++const compare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
++
++function orderRows(rows: Row[], sort: KvSort | undefined): Row[] {
++	const out = [...rows];
++	// 값이 있는 줄을 위로. 같은 쪽끼리는 원래 순서를 지킨다(sort는 안정적이다)
++	if (!sort) { return out.sort((a, b) => Number(b.value !== undefined) - Number(a.value !== undefined)); }
++	if (sort.field === 'value') {
++		// 값 없는 줄은 어느 방향이든 뒤로. 빈 줄이 위로 올라오면 쓸모가 없다
++		const set = out.filter(r => r.value !== undefined).sort((a, b) => compare(a.value ?? '', b.value ?? ''));
++		if (sort.dir === 'desc') { set.reverse(); }
++		return [...set, ...out.filter(r => r.value === undefined)];
++	}
++	out.sort((a, b) => compare(a.display ?? a.name, b.display ?? b.name));
++	if (sort.dir === 'desc') { out.reverse(); }
++	return out;
++}
++
++function SortHeader({ label, field, sort, onSort }: { label: string; field: KvSort['field']; sort: KvSort | undefined; onSort(s: KvSort | undefined): void }) {
++	const on = sort?.field === field;
++	return (
++		<button type="button" className={clsx('kv-sort', { on })} aria-label={`${label} 기준 정렬`}
++			title={`${label} 기준 정렬: 누를 때마다 오름차순 → 내림차순 → 정렬 없음 (정렬 없음은 값이 있는 것부터)`}
++			onClick={() => onSort(nextSort(sort, field))}>
++			{label}
++			<span className={clsx('codicon', on ? (sort.dir === 'asc' ? 'codicon-arrow-small-up' : 'codicon-arrow-small-down') : 'codicon-blank')} />
++		</button>
++	);
++}
+ 
+ interface Help { title: string; blocks: ReturnType<typeof helpBlocks>; anchor: HTMLElement }
+ 
+@@ -99,6 +137,7 @@ export function PropertyPane({ node, def, choices, warning, designVisible = true
+ 	const [help, setHelp] = useState<Help>();
+ 	const [keyWidth, setKeyWidth] = useState<number>();
+ 	const [search, setSearch] = useState<Search>({ field: 'name', text: '' });
++	const [sort, setSort] = useState<KvSort>();
+ 	const [highlight, setHighlight] = useState<{ attr: string; key: number }>();
+ 	const highlightKey = useRef(0);
+ 	useEffect(() => {
+@@ -166,9 +205,9 @@ export function PropertyPane({ node, def, choices, warning, designVisible = true
+ 			}}>
+ 			{warning && !collapsed && <p className="warning" title={warning}>{warning}</p>}
+ 			<Tabs order={tabOrder} onReorder={setTabOrder} active={activeTab} onActive={setActiveTab} maximize={onToggleMaximize && { on: maximized, toggle: onToggleMaximize }} items={{
+-				Property: propGroups ? <PropertyTable nodeIndex={node?.index} groups={propGroups} search={search} onSearch={setSearch} keyWidth={keyWidth} onKeyWidth={setKeyWidth} onKeyClick={showHelp} onEdit={onEdit} highlight={highlight}
++				Property: propGroups ? <PropertyTable nodeIndex={node?.index} groups={propGroups} search={search} onSearch={setSearch} sort={sort} onSort={setSort} keyWidth={keyWidth} onKeyWidth={setKeyWidth} onKeyClick={showHelp} onEdit={onEdit} highlight={highlight}
+ 					onPickSrc={node && def?.realType === 'image' && onPickImage ? () => onPickImage(srcPickRequest(node, v => onEdit('src', v))) : undefined} /> : noSelection,
+-				Event: evGroups ? <PropertyTable nodeIndex={node?.index} groups={evGroups} search={search} onSearch={setSearch} keyWidth={keyWidth} onKeyWidth={setKeyWidth} onKeyClick={showHelp} onEdit={onEdit} isEvent onScript={onScript} highlight={highlight} /> : noSelection,
++				Event: evGroups ? <PropertyTable nodeIndex={node?.index} groups={evGroups} search={search} onSearch={setSearch} sort={sort} onSort={setSort} keyWidth={keyWidth} onKeyWidth={setKeyWidth} onKeyClick={showHelp} onEdit={onEdit} isEvent onScript={onScript} highlight={highlight} /> : noSelection,
+ 				Style: node ? <StylePane node={node} def={def} designVisible={designVisible && !collapsed} onPickImage={onPickImage} onEdit={onEdit} /> : noSelection,
+ 			}} />
+ 			{help && (
+@@ -182,13 +221,17 @@ export function PropertyPane({ node, def, choices, warning, designVisible = true
+ 	);
+ }
+ 
+-function PropertyTable({ nodeIndex, groups: all, search, onSearch, keyWidth, onKeyWidth, onKeyClick, onEdit, isEvent, onScript, onPickSrc, highlight }: {
++function PropertyTable({ nodeIndex, groups: all, search, onSearch, sort, onSort, keyWidth, onKeyWidth, onKeyClick, onEdit, isEvent, onScript, onPickSrc, highlight }: {
+ 	/** 지금 고른 노드 번호: 바뀌면 칸을 새로 만들어 열어 둔 편집을 닫는다 */
+-	nodeIndex?: number; groups: RowGroup[]; search: Search; onSearch(s: Search): void; keyWidth?: number; onKeyWidth(w: number): void; onKeyClick(e: ReactMouseEvent<HTMLElement>, row: Row): void; onEdit: Edit;
++	nodeIndex?: number; groups: RowGroup[]; search: Search; onSearch(s: Search): void; sort: KvSort | undefined; onSort(s: KvSort | undefined): void; keyWidth?: number; onKeyWidth(w: number): void; onKeyClick(e: ReactMouseEvent<HTMLElement>, row: Row): void; onEdit: Edit;
+ 	isEvent?: boolean; onScript?(eventName: string): void; onPickSrc?(): void; highlight?: { attr: string; key: number };
+ }) {
+ 	const match = useMemo(() => matcher(search.text), [search.text]);
+-	const groups = match ? all.map(g => ({ ...g, rows: g.rows.filter(r => match(r[search.field])) })).filter(g => g.rows.length) : all;
++	const filtered = match ? all.map(g => ({ ...g, rows: g.rows.filter(r => match(r[search.field])) })).filter(g => g.rows.length) : all;
++	const groups = useMemo(() => filtered.map(g => ({ ...g, rows: orderRows(g.rows, sort) })),
++		// filtered 는 매번 새 배열이라 의존성에 넣으면 뜻이 없다. 내용이 바뀌는 조건만 적는다
++		// eslint-disable-next-line react-hooks/exhaustive-deps
++		[all, match, search.field, sort]);
+ 	const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+ 	const highlightedRow = useRef<HTMLTableRowElement>(null);
+ 	useEffect(() => {
+@@ -212,7 +255,10 @@ function PropertyTable({ nodeIndex, groups: all, search, onSearch, keyWidth, onK
+ 		<div className="kv-wrap" style={{ '--key-width': keyWidth && `${keyWidth}px` } as CSSProperties}>
+ 			<table className="kv">
+ 				<colgroup><col className="col-key" /><col /></colgroup>
+-				<thead><tr><th>Key</th><th>Value</th></tr></thead>
++				<thead><tr>
++					<th><SortHeader label="Key" field="name" sort={sort} onSort={onSort} /></th>
++					<th><SortHeader label="Value" field="value" sort={sort} onSort={onSort} /></th>
++				</tr></thead>
+ 				{groups.map(g => (
+ 					<tbody key={g.category}>
+ 						{headers && (

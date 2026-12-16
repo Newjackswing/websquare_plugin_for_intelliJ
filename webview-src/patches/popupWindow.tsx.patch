@@ -1,0 +1,83 @@
+diff --git a/src/webview/ui/popupWindow.tsx b/src/webview/ui/popupWindow.tsx
+index e277f2c..d0b4386 100644
+--- a/src/webview/ui/popupWindow.tsx
++++ b/src/webview/ui/popupWindow.tsx
+@@ -1,10 +1,31 @@
+-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
++import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+ import { resizeBox, resizeEdges, type Box, type ResizeEdge } from './resizeBox';
+ import { isUndoRedo } from '../keys';
+ import { capturePointer } from './pointerCapture';
+ 
+ let globalPopupZIndex = 100;
+ 
++/** 팝업과 보이는 영역 사이에 남길 여백 */
++const EDGE = 4;
++
++/**
++ * 팝업을 보이는 영역 안에 맞춘다.
++ *
++ * 웹뷰는 자기 영역 밖에 그릴 수 없으므로(IntelliJ에서는 편집기 탭 안) 팝업이
++ * 그 영역보다 크면 잘려서 손이 닿지 않는다. 크기를 영역에 맞춰 줄이고 자리도
++ * 안으로 당긴다.
++ */
++function fitToView(b: Box): Box {
++	const width = Math.min(b.width, innerWidth - EDGE * 2);
++	const height = Math.min(b.height, innerHeight - EDGE * 2);
++	return {
++		width,
++		height,
++		x: Math.max(EDGE, Math.min(innerWidth - width - EDGE, b.x)),
++		y: Math.max(EDGE, Math.min(innerHeight - height - EDGE, b.y)),
++	};
++}
++
+ export function usePopupWindow(options: { initialOffset?: number; autoHeight?: boolean; onClose?(): void } = {}) {
+ 	const { initialOffset = 0, autoHeight = false, onClose } = options;
+ 	const [box, setBox] = useState<Box>();
+@@ -30,17 +51,24 @@ export function usePopupWindow(options: { initialOffset?: number; autoHeight?: b
+ 		if (popup && canvas) {
+ 			const rect = popup.getBoundingClientRect();
+ 			const offset = (initialOffset % 8) * 24;
+-			setBox({
++			setBox(fitToView({
+ 				x: Math.max(0, canvas.left + (canvas.width - rect.width) / 2 + offset),
+ 				y: Math.max(0, canvas.top + (canvas.height - rect.height) / 2 + offset),
+ 				width: rect.width,
+ 				height: rect.height,
+-			});
++			}));
+ 		}
+ 		// 처음 열 때만 배치: 다른 팝업이 닫혀 순번(initialOffset)이 바뀌어도 이 팝업이 가운데로 튀지 않게
+ 		// eslint-disable-next-line react-hooks/exhaustive-deps
+ 	}, []);
+ 
++	// 편집기 탭을 줄이면 팝업이 영역 밖에 남는다. 줄어든 영역에 다시 맞춘다
++	useEffect(() => {
++		const onResize = () => setBox(current => current && fitToView(current));
++		window.addEventListener('resize', onResize);
++		return () => window.removeEventListener('resize', onResize);
++	}, []);
++
+ 	const titleProps = {
+ 		onPointerDown: (e: PointerEvent<HTMLElement>) => {
+ 			if (e.button !== 0 || !dialog.current) { return; }
+@@ -95,8 +123,17 @@ export function usePopupWindow(options: { initialOffset?: number; autoHeight?: b
+ 		}
+ 	};
+ 
++	// 영역보다 높아 크기가 깎인 팝업은 안에서 굴려 보게 한다. 깎이지 않았으면
++	// overflow를 건드리지 않는다 — 팝업 안의 드롭다운이 잘리지 않게
++	const capped = !!box && box.height >= innerHeight - EDGE * 2;
+ 	const style: CSSProperties | undefined = box
+-		? { inset: 'auto', left: box.x, top: box.y, width: box.width, height: autoHeight && !resized ? 'auto' : box.height, margin: 0, zIndex }
++		? {
++			inset: 'auto', left: box.x, top: box.y, width: box.width,
++			height: autoHeight && !resized && !capped ? 'auto' : box.height,
++			maxWidth: `calc(100vw - ${EDGE * 2}px)`, maxHeight: `calc(100vh - ${EDGE * 2}px)`,
++			...capped && { overflow: 'auto' },
++			margin: 0, zIndex,
++		}
+ 		: { zIndex };
+ 
+ 	const popupProps = {

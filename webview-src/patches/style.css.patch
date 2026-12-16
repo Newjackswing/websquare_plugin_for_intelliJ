@@ -1,0 +1,22 @@
+diff --git a/src/webview/style.css b/src/webview/style.css
+index 1281e5d..6be3367 100644
+--- a/src/webview/style.css
++++ b/src/webview/style.css
+@@ -1495,3 +1495,17 @@ textarea.edit.style-value {
+ .jsapi-source-label { margin-right: auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
+ .jsapi-card-btn { height: 22px; padding: 0 7px; font-size: 11px; gap: 4px; }
+ .jsapi-pane .jsapi-card-btn .codicon { font-size: 12px; line-height: 1; }
++
++/* 키·밸류 정렬 단추: 표 머리글처럼 보이게(머리글 칸 전체를 누를 수 있게) */
++.kv thead th { padding: 0 }
++.kv-sort {
++	display: flex; align-items: center; justify-content: space-between; gap: 4px;
++	width: 100%; padding: 2px 6px; border: 0; background: none; color: inherit;
++	font: inherit; text-align: left; cursor: pointer;
++}
++.kv-sort:hover { background: var(--vscode-list-hoverBackground) }
++.kv-sort.on { color: var(--vscode-list-activeSelectionForeground, inherit); font-weight: 600 }
++.kv-sort .codicon { font-size: 12px; opacity: .85 }
++
++/* 메뉴 항목 오른쪽의 흐린 보조 글자(핸들러 이름·이동 대상) */
++.menu-hint { margin-left: 12px; opacity: .65; font-size: .9em }

@@ -1,0 +1,15 @@
+<idea-plugin>
+    <!-- JavaScript 플러그인이 있을 때만 로드됩니다. -->
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor
+                language="JavaScript"
+                implementationClass="com.websquare.idea.js.WsJsCompletionContributor"/>
+
+        <!--
+          화면 XML 의 <script> 본문을 JavaScript 로 선언합니다.
+          그 영역이 IntelliJ 의 진짜 JS 에디터가 되어 자동완성·정의로 이동·
+          검사·포맷·Ctrl+Z 가 플랫폼 기능 그대로 동작합니다.
+        -->
+        <multiHostInjector implementation="com.websquare.idea.lang.WsScriptInjector"/>
+    </extensions>
+</idea-plugin>

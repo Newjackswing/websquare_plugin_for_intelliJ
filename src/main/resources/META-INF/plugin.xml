@@ -1,0 +1,75 @@
+<idea-plugin>
+    <id>com.websquare.idea</id>
+    <name>WebSquare Studio for IntelliJ</name>
+    <vendor>internal</vendor>
+
+    <description><![CDATA[
+      WebSquare5 화면 XML을 IntelliJ에서 편집합니다.
+      Design / Script / Source / DataCollection / Submission 탭을 제공하고,
+      컴포넌트 태그·속성 자동완성과 WebSquare JavaScript API 자동완성을 지원합니다.
+      <br/><br/>
+      <b>이 플러그인은 Inswave Systems의 파일을 포함하지 않습니다.</b>
+      설치하신 WebSquare Studio 폴더를 설정에서 지정하면 그 안의
+      컴포넌트 정의(WebSquareConfig.xml)와 API 문서를 읽어 동작합니다.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.xml</depends>
+    <depends optional="true" config-file="websquare-js.xml">JavaScript</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- 설정 -->
+        <applicationService serviceImplementation="com.websquare.idea.WsSettings"/>
+        <applicationConfigurable
+                parentId="language"
+                instance="com.websquare.idea.WsConfigurable"
+                id="com.websquare.idea.settings"
+                displayName="WebSquare"/>
+
+        <!-- 메타데이터 (컴포넌트 정의) -->
+        <applicationService serviceImplementation="com.websquare.idea.meta.WsMetaService"/>
+        <applicationService serviceImplementation="com.websquare.idea.js.WsJsApiService"/>
+
+        <!-- XML 자동완성 / 문서 -->
+        <completion.contributor
+                language="XML"
+                implementationClass="com.websquare.idea.lang.WsXmlCompletionContributor"/>
+        <lang.documentationProvider
+                language="XML"
+                implementationClass="com.websquare.idea.lang.WsXmlDocumentationProvider"/>
+
+        <!-- submission 에서 Ctrl+클릭 → 그 요청을 받는 컨트롤러 -->
+        <gotoDeclarationHandler
+                implementation="com.websquare.idea.lang.WsActionGotoHandler"/>
+
+        <!-- 멀티탭 에디터 -->
+        <fileEditorProvider implementation="com.websquare.idea.editor.WsEditorProvider"/>
+
+        <!-- ForWebsquare5(MIT) 웹뷰를 JCEF 로 띄우는 Designer 탭.
+             포팅이 끝날 때까지 기존 탭과 나란히 둡니다. -->
+        <applicationService serviceImplementation="com.websquare.idea.web.WsWebServer"/>
+        <applicationService serviceImplementation="com.websquare.idea.web.WsViewStore"/>
+
+        <notificationGroup id="WebSquare" displayType="BALLOON"/>
+    </extensions>
+
+    <actions>
+        <action id="WebSquare.GenerateDts"
+                class="com.websquare.idea.js.GenerateDtsAction"
+                text="WebSquare: JS 타입 정의 생성"
+                description="tern API 정의에서 websquare.d.ts 를 프로젝트에 생성합니다.">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="WebSquare.ReloadMeta"
+                class="com.websquare.idea.meta.ReloadMetaAction"
+                text="WebSquare: 컴포넌트 정의 다시 읽기">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="WebSquare.Devtools"
+            class="com.websquare.idea.web.WsDevtoolsAction"
+            text="WebSquare: 웹뷰 개발자 도구"
+            description="WebSquare 탭의 웹뷰 콘솔을 엽니다. 화면이 안 그려질 때 원인을 봅니다.">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

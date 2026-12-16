@@ -1,0 +1,36 @@
+diff --git a/src/webview/design/renderers.tsx b/src/webview/design/renderers.tsx
+index 47e69e3..dafd75d 100644
+--- a/src/webview/design/renderers.tsx
++++ b/src/webview/design/renderers.tsx
+@@ -274,8 +274,8 @@ function grid(n: XmlNode, className: string) {
+ 			<thead className="gridHeaderTableDefault" data-wse={kid(n, 'header')?.index}>
+ 				{headerRows.map((r, i) => (
+ 					<tr key={r.index} data-wse={r.index} className={`gridHeaderStyle_${i}`}>
+-						{i === 0 && rowNum && fixed('rowNumber', 'th', headerRows.length, n.attrs.rowNumHeaderValue || 'No')}
+-						{i === 0 && rowStatus && fixed('rowStatus', 'th', headerRows.length, n.attrs.rowStatusHeaderValue || '상태')}
++						{i === 0 && rowNum && fixed('rowNumber', 'th', headerRows.length, withBreaks(n.attrs.rowNumHeaderValue) || 'No')}
++						{i === 0 && rowStatus && fixed('rowStatus', 'th', headerRows.length, withBreaks(n.attrs.rowStatusHeaderValue) || '상태')}
+ 						{columnsOf(r).map(c => cell('th', c, 'gridHeaderTDDefault gridHeaderTDDefault_data', resizeCol(c)))}
+ 					</tr>
+ 				))}
+@@ -311,14 +311,16 @@ const INPUT_ICONS: Record<string, string> = {
+ 	secret: lockIcon, custom: miscIcon, spinner: unfoldIcon, checkcombobox: checklistIcon, autoComplete: searchIcon,
+ };
+ 
++// 엔진은 헤더·셀 값의 <br/>을 줄바꿈으로 그린다(span·label·button과 같게).
++// IntelliJ 판에서 추가한 부분이다.
+ function cell(tag: 'th' | 'td', col: XmlNode, className: string, resizeCol?: number) {
+ 	const type = col.attrs.inputType;
+ 	const icon = tag === 'td' && type ? INPUT_ICONS[type] : undefined;
+-	const content = type === 'checkbox' ? <><input type="checkbox" checked={false} readOnly tabIndex={-1} /><label className="w2checkbox_label">{col.attrs.checkboxLabel}</label></>
++	const content = type === 'checkbox' ? <><input type="checkbox" checked={false} readOnly tabIndex={-1} /><label className="w2checkbox_label">{withBreaks(col.attrs.checkboxLabel)}</label></>
+ 		: tag === 'td' && type === 'radio' ? <input type="radio" checked={false} readOnly tabIndex={-1} />
+-		: tag === 'td' && type === 'button' ? <button type="button" style={{ width: '100%', height: '100%' }} tabIndex={-1}>{col.attrs.value}</button>
+-			: icon ? <>{col.attrs.value && <span className="w2grid_span">{col.attrs.value}</span>}<img className="wse-input-icon" src={icon} alt="" title={type} /></>
+-			: <><span className="w2grid_span">{col.attrs.value ||' '}</span></>;
++		: tag === 'td' && type === 'button' ? <button type="button" style={{ width: '100%', height: '100%' }} tabIndex={-1}>{withBreaks(col.attrs.value)}</button>
++			: icon ? <>{col.attrs.value && <span className="w2grid_span">{withBreaks(col.attrs.value)}</span>}<img className="wse-input-icon" src={icon} alt="" title={type} /></>
++			: <><span className="w2grid_span">{col.attrs.value ? withBreaks(col.attrs.value) : ' '}</span></>;
+ 	return createElement(tag, {
+ 		key: col.index,
+ 		'data-wse': col.index,
