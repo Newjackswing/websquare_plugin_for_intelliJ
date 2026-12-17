@@ -1,8 +1,8 @@
 diff --git a/src/webview/style.css b/src/webview/style.css
-index 1281e5d..6be3367 100644
+index 1281e5d..949e3f6 100644
 --- a/src/webview/style.css
 +++ b/src/webview/style.css
-@@ -1495,3 +1495,17 @@ textarea.edit.style-value {
+@@ -1495,3 +1495,30 @@ textarea.edit.style-value {
  .jsapi-source-label { margin-right: auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
  .jsapi-card-btn { height: 22px; padding: 0 7px; font-size: 11px; gap: 4px; }
  .jsapi-pane .jsapi-card-btn .codicon { font-size: 12px; line-height: 1; }
@@ -20,3 +20,16 @@ index 1281e5d..6be3367 100644
 +
 +/* 메뉴 항목 오른쪽의 흐린 보조 글자(핸들러 이름·이동 대상) */
 +.menu-hint { margin-left: 12px; opacity: .65; font-size: .9em }
++
++/* IntelliJ: 따로 된 창 안의 팝업. 처음엔 제 크기로 그려 재고(measure), 그 뒤엔 창을 채운다(fill). 제목·닫기·크기 손잡이는 창이 맡는다.
++   팝업 안의 팝업(데이터 고르기 등)은 그대로 둔다(#root 바로 아래만) */
++html[data-popup-window] #root > .popup { position: static !important; inset: auto !important; margin: 0 !important; transform: none !important; left: auto !important; top: auto !important;
++	border: 0; border-radius: 0; box-shadow: none; min-height: 0; animation: none; }
++/* 재기: 창 폭(처음엔 좁다)에 묶이지 않고 내용 그대로의 폭. 창 크기는 호스트가 화면의 4/5 안으로 줄인다 */
++html[data-popup-window="measure"] #root > .popup { width: max-content !important; height: auto !important; min-width: 760px; max-width: none !important; max-height: none; }
++/* 행을 더하는 표 편집 창은 처음부터 몇 줄 더 들어갈 높이로 */
++html[data-popup-window="measure"] #root > .popup.data-editor { min-height: 420px; }
++/* 폭 100% 표는 내용 폭으로 잴 때 끝없이 넓어진다(크롬) → 재는 동안만 제 폭 */
++html[data-popup-window="measure"] #root > .popup table { width: auto !important; }
++html[data-popup-window="fill"] #root > .popup { width: 100vw !important; height: 100vh !important; max-width: none; max-height: none; min-width: 0; }
++html[data-popup-window] #root > .popup > :is(.popup-title, .popup-resize), html[data-popup-window] #root > .popup > form > .popup-title { display: none; }

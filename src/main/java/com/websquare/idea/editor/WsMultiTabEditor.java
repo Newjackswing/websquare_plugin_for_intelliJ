@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.CustomShortcutSet;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.command.undo.UndoManager;
 import com.intellij.openapi.project.DumbAwareAction;
@@ -28,6 +29,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
 import java.util.List;
@@ -114,6 +117,32 @@ public class WsMultiTabEditor extends UserDataHolderBase implements TextEditor {
 
         designer.setIdeUndo(this::performUndo);
         installUndoRedo(designer.getComponent());
+        installSelectParent(designer.getComponent());
+    }
+
+    /**
+     * Ctrl+P: 고른 컴포넌트의 부모를 고릅니다(디자인 탭 우클릭 메뉴의 '부모 선택').
+     * IDE 의 Ctrl+P(Parameter Info)가 먼저 가져가지 않게 디자이너에 직접 겁니다.
+     * 입력칸에 포커스가 있으면 웹뷰가 쉽니다.
+     */
+    private void installSelectParent(@NotNull JComponent target) {
+        new DumbAwareAction() {
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                e.getPresentation().setEnabled(tabs.getSelectedIndex() == TAB_DESIGN);
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                designer.selectParent();
+            }
+        }.registerCustomShortcutSet(new CustomShortcutSet(
+                KeyStroke.getKeyStroke(KeyEvent.VK_P, InputEvent.CTRL_DOWN_MASK)), target, disposable);
     }
 
     /**
@@ -198,15 +227,34 @@ public class WsMultiTabEditor extends UserDataHolderBase implements TextEditor {
         new com.intellij.openapi.fileEditor.OpenFileDescriptor(project, target, Math.max(0, offset)).navigate(true);
     }
 
-    /** 탭 목록이 바뀌면 다시 만듭니다. 포커스가 사라진 탭에 있었을 수 있어 Design 으로 옮깁니다. */
+    /**
+     * 탭 목록이 바뀌면 다시 만듭니다. 다시 만드는 동안은 Design 에 두고, 다 만든 뒤
+     * 보던 탭으로 돌아갑니다: '+ 연결' 이면 '+ 연결' 로, 연결 탭이면 같은 파일의 탭으로
+     * (그 파일을 해제했으면 '+ 연결' 로). 예전엔 늘 Design 에 남아 연결을 해제·체크할
+     * 때마다 다른 탭으로 넘어갔습니다.
+     */
     private void rebuildLinkTabs() {
         // nonModal 로 미룹니다. 자동 연결은 결과 대화상자를 띄우는데, 그 상자가
         // 떠 있는 동안 다시 만들면 에디터를 만드는 중에 막혀 탭이 반쯤 만들어진
         // 채로 남습니다. 그러면 '+ 연결' 에는 자동 연결 전에 읽은 낡은 패널이
         // 그대로 보입니다(연결했다는데 아무것도 없는 그 증상).
         ApplicationManager.getApplication().invokeLater(() -> {
-            if (tabs.getSelectedIndex() >= FIRST_LINK_TAB) tabs.setSelectedIndex(TAB_DESIGN);
+            int selected = tabs.getSelectedIndex();
+            boolean onManager = selected >= FIRST_LINK_TAB && selected == tabs.getTabCount() - 1;
+            VirtualFile onFile = selected >= FIRST_LINK_TAB && selected - FIRST_LINK_TAB < linkTabs.size()
+                    ? linkTabs.get(selected - FIRST_LINK_TAB).file() : null;
+            if (selected >= FIRST_LINK_TAB) tabs.setSelectedIndex(TAB_DESIGN);
             buildLinkTabs();
+            if (onManager || onFile != null) {
+                int back = tabs.getTabCount() - 1;
+                for (int i = 0; onFile != null && i < linkTabs.size(); i++) {
+                    if (linkTabs.get(i).file().equals(onFile)) {
+                        back = FIRST_LINK_TAB + i;
+                        break;
+                    }
+                }
+                if (back >= FIRST_LINK_TAB && back < tabs.getTabCount()) tabs.setSelectedIndex(back);
+            }
         }, ModalityState.nonModal());
     }
 

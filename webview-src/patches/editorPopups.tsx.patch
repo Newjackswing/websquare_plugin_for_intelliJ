@@ -1,0 +1,86 @@
+diff --git a/src/webview/ui/editorPopups.tsx b/src/webview/ui/editorPopups.tsx
+index 65c0464..9aa8617 100644
+--- a/src/webview/ui/editorPopups.tsx
++++ b/src/webview/ui/editorPopups.tsx
+@@ -11,19 +11,35 @@ import { SubmissionEditor } from './submissionEditor';
+ import { ChoicesEditor, choicesKind, type ChoicesKind } from './choicesEditor';
+ import { GridCellsEditor } from './gridCellsEditor';
+ import { ImagePickerDialog, srcPickRequest, type ImagePickerRequest } from './imagePicker';
++import { callbackId, popOut } from './popOut';
+ 
+-type Popup = { key: string; error?: string; busy?: boolean } & (
++export type Popup = { key: string; error?: string; busy?: boolean } & (
+ 	| { kind: 'data'; id: string }
+ 	| { kind: 'submission'; initial: SubmissionFields; source?: { id?: string; index: number } }
+ 	| { kind: 'choices'; index: number; id?: string; choices: ChoicesKind }
+ 	| { kind: 'gridCells'; index: number; id?: string }
+ 	| ({ kind: 'image' } & ImagePickerRequest));
+ 
+-export function useEditorPopups(openEventHandler: ReturnType<typeof useEventHandler>, revealSubmissions: () => void) {
++/** 따로 된 팝업 창으로 보낼 모양: 이미지 고르기 콜백은 번호로 */
++export type WirePopup = Exclude<Popup, { kind: 'image' }> | ({ key: string; kind: 'image'; title: string; current?: string; onPick: string });
++
++/**
++ * windowed: 따로 된 팝업 창(IntelliJ) 안에서 팝업 하나만 다룬다. 그 팝업이 닫히면 close().
++ * 디자이너 쪽에서는 팝업을 열 때 따로 된 창으로 보내고(popOut), 호스트가 없을 때만 이 웹뷰에 띄운다.
++ */
++export function useEditorPopups(openEventHandler: ReturnType<typeof useEventHandler>, revealSubmissions: () => void, windowed?: { initial: Popup; close(): void }) {
+ 	const doc = useEditorStore(s => s.doc), defs = useEditorStore(s => s.defs), setSelected = useEditorStore(s => s.setSelected);
+ 	const root = doc?.root, body = root?.children.find(c => c.tag === 'body');
+ 	const { model, dataCollection, submissions } = modelParts(root);
+-	const [popups, setPopups] = useState<Popup[]>([]);
++	const [popups, setPopups] = useState<Popup[]>(() => windowed ? [windowed.initial] : []);
++	const windowClose = windowed?.close;
++	useEffect(() => { if (windowClose && !popups.length) { windowClose(); } }, [popups.length, windowClose]);
++	/** 팝업 열기: 따로 된 창으로 보냈으면 이 웹뷰에는 띄우지 않는다. keep: 열기 전에 남길 것 */
++	const open = (p: Popup, keep: (curr: Popup[]) => Popup[] = curr => curr) => {
++		const wire: WirePopup = p.kind === 'image' ? { key: p.key, kind: 'image', title: p.title, current: p.current, onPick: callbackId(p.onPick) } : p;
++		if (!windowed && popOut('editor', p.key, { popup: wire })) { return; }
++		setPopups(curr => [...keep(curr), p]);
++	};
+ 
+ 	const updatePopup = (key: string, patch: Pick<Popup, 'error' | 'busy'>) => setPopups(curr => curr.map(p => p.key === key ? { ...p, ...patch } : p));
+ 	const closePopup = (key: string) => setPopups(curr => curr.filter(p => p.key !== key));
+@@ -45,16 +61,16 @@ export function useEditorPopups(openEventHandler: ReturnType<typeof useEventHand
+ 	const openSubmissionEditor = () => {
+ 		if (!doc || !root || !model) { return; }
+ 		setSelected(-1);
+-		setPopups(curr => [...curr, { key: crypto.randomUUID(), kind: 'submission', initial: newSubmissionFields(root) }]);
++		open({ key: crypto.randomUUID(), kind: 'submission', initial: newSubmissionFields(root) });
+ 	};
+ 	const editSubmission = (item: XmlNode) => {
+ 		if (!doc) { return; }
+ 		setSelected(item.index);
+ 		const key = `sub_${item.attrs.id ?? item.index}`;
+-		setPopups(curr => curr.some(p => p.key === key) ? curr
+-			: [...curr, { key, kind: 'submission', initial: submissionFields(item), source: { id: item.attrs.id, index: item.index } }]);
++		if (popups.some(p => p.key === key)) { return; }
++		open({ key, kind: 'submission', initial: submissionFields(item), source: { id: item.attrs.id, index: item.index } }, curr => curr.filter(p => p.key !== key));
+ 	};
+-	const openDataPopup = (id: string) => setPopups(curr => [...curr.filter(p => p.key !== `data:${id}`), { key: `data:${id}`, kind: 'data', id }]);
++	const openDataPopup = (id: string) => open({ key: `data:${id}`, kind: 'data', id }, curr => curr.filter(p => p.key !== `data:${id}`));
+ 	const openDataEditor = (item: XmlNode) => {
+ 		if (item.index === -1) { openSubmissionEditor(); return; }
+ 		if (isXf(item, 'submission')) { editSubmission(item); return; }
+@@ -80,10 +96,10 @@ export function useEditorPopups(openEventHandler: ReturnType<typeof useEventHand
+ 	};
+ 	const openGridCells = (grid: XmlNode) => {
+ 		setSelected(grid.index);
+-		setPopups(curr => [...curr.filter(p => p.kind !== 'gridCells'), { key: `gridCells:${grid.attrs.id ?? grid.index}`, kind: 'gridCells', index: grid.index, id: grid.attrs.id }]);
++		open({ key: `gridCells:${grid.attrs.id ?? grid.index}`, kind: 'gridCells', index: grid.index, id: grid.attrs.id }, curr => curr.filter(p => p.kind !== 'gridCells'));
+ 	};
+ 	const openImagePicker = (req: ImagePickerRequest) => {
+-		setPopups(curr => [...curr.filter(p => p.kind !== 'image'), { key: `image:${crypto.randomUUID()}`, kind: 'image', ...req }]);
++		open({ key: `image:${crypto.randomUUID()}`, kind: 'image', ...req }, curr => curr.filter(p => p.kind !== 'image'));
+ 	};
+ 	const openEditor = (index: number) => {
+ 		const n = body && nodeAt(body, index);
+@@ -98,7 +114,7 @@ export function useEditorPopups(openEventHandler: ReturnType<typeof useEventHand
+ 		const kind = n && choicesKind(n, def);
+ 		if (!n || !kind) { return false; }
+ 		setSelected(index);
+-		setPopups(curr => [...curr.filter(p => p.kind !== 'choices'), { key: `choices:${n.attrs.id ?? index}`, kind: 'choices', index, id: n.attrs.id, choices: kind }]);
++		open({ key: `choices:${n.attrs.id ?? index}`, kind: 'choices', index, id: n.attrs.id, choices: kind }, curr => curr.filter(p => p.kind !== 'choices'));
+ 		return true;
+ 	};
+ 	const choicesNode = (p: Extract<Popup, { kind: 'choices' }>) => {

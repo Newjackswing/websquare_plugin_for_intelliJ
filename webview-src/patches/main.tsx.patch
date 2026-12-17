@@ -1,19 +1,32 @@
 diff --git a/src/webview/main.tsx b/src/webview/main.tsx
-index 6998412..4c79959 100644
+index 6998412..7a2d53a 100644
 --- a/src/webview/main.tsx
 +++ b/src/webview/main.tsx
-@@ -1,8 +1,8 @@
+@@ -1,16 +1,18 @@
 -import { Activity, Suspense, lazy as lazyComponent, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 +import { Activity, Suspense, lazy as lazyComponent, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
  import { createRoot } from 'react-dom/client';
  import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels';
- import type { SettingsMenuItem, ToWebview } from '../core/protocol';
+-import type { SettingsMenuItem, ToWebview } from '../core/protocol';
 -import { defOf, isWs, nodeAt, pathTo, type XmlNode } from '../core/xmlModel';
-+import { defOf, EV, isWs, nodeAt, pathTo, type XmlNode } from '../core/xmlModel';
- import { DATA_KINDS, modelParts, type DataKind } from '../core/data';
+-import { DATA_KINDS, modelParts, type DataKind } from '../core/data';
++import type { SettingsMenuItem, ToExtension, ToWebview } from '../core/protocol';
++import { defOf, EV, isWs, isXf, nodeAt, pathTo, type XmlNode } from '../core/xmlModel';
++import { DATA_KINDS, isDataNode, modelParts, type DataKind } from '../core/data';
  
  import { Canvas } from './design/canvas';
-@@ -44,16 +44,40 @@ import '@vscode/codicons/dist/codicon.css';
+ import { pageSnapshot } from './design/pageSnapshot';
+ import { PropertyPane } from './ui/properties';
+ 
+ 
+-import { useEditorPopups } from './ui/editorPopups';
++import { useEditorPopups, type Popup, type WirePopup } from './ui/editorPopups';
++import { callDesigner, inPopupWindow, popOut, registerCall } from './ui/popOut';
++import { installDragPolyfill } from './ui/dragPolyfill';
+ import { GridBindDialog } from './ui/gridBindDialog';
+ import { GridCreateDialog } from './ui/gridCreateDialog';
+ 
+@@ -44,18 +46,44 @@ import '@vscode/codicons/dist/codicon.css';
  import '@xyflow/react/dist/style.css';
  import './style.css';
  
@@ -55,9 +68,14 @@ index 6998412..4c79959 100644
 +	// IntelliJ 판에서는 '도구 경로 설정…'·'확장 설정 모두 보기…' 가 같은 설정 창을 열어 하나로 합쳤습니다.
 +	['settings', 'WebSquare 설정…'],
  ];
- const GRID_MENU = { columnLeft: '왼쪽에 Column 추가', column: 'Column 추가', row: 'Row 추가', header: 'Header 추가', subTotal: 'subTotal 추가', footer: 'footer 추가' } as const;
+-const GRID_MENU = { columnLeft: '왼쪽에 Column 추가', column: 'Column 추가', row: 'Row 추가', header: 'Header 추가', subTotal: 'subTotal 추가', footer: 'footer 추가' } as const;
++/** IntelliJ: 메뉴를 Swing 으로 띄우는 판(호스트가 켠다) */
++const nativeMenu = !!(window as unknown as { __wsNativeMenu?: boolean }).__wsNativeMenu;
++const GRID_MENU = { columnLeft: '왼쪽에 Column 추가', column: 'Column 추가', rowAbove: '위에 Row 추가', row: '아래에 Row 추가', header: 'Header 추가', subTotal: 'subTotal 추가', footer: 'footer 추가' } as const;
  
-@@ -95,7 +119,6 @@ function App() {
+ const LOADING = <EmptyState kind="loading">불러오는 중…</EmptyState>;
+ /** 실험 기능 탭: 탭 줄 오른쪽(설정 버튼 왼쪽)에 고정 */
+@@ -95,7 +123,6 @@ function App() {
  	// 끄면 style.css의 애니메이션·전환(탭 알약·메뉴·팝업)이 root 속성으로 모두 꺼진다
  	useEffect(() => { document.documentElement.dataset.animation = animationOn ? 'on' : 'off'; }, [animationOn]);
  	const panelFont = useEditorStore(s => s.panelFont);
@@ -65,7 +83,16 @@ index 6998412..4c79959 100644
  	const setTabPosition = useEditorStore(s => s.setTabPosition);
  	const otherSide = tabPosition === 'top' ? 'bottom' : 'top';
  	const events = api?.events;
-@@ -182,6 +205,7 @@ function App() {
+@@ -173,6 +200,8 @@ function App() {
+ 		pasteAt?: number;
+ 		wrap?: { indexes: number[]; version: number; problem?: string };
+ 		cssRules?: number[];
++		/** Data 탭 항목: '편집'(더블클릭과 같음) */
++		edit?: boolean;
+ 		grid?: { hasFooter: boolean; at: number; onColumn: boolean; column?: { index: number; cells: number[]; left: boolean; right: boolean } } }>();
+ 	const [gridBind, setGridBind] = useState<{ grid: number; list: number }>();
+ 	const [gridCreate, setGridCreate] = useState<{ target: XmlNode; version: number }>();
+@@ -182,6 +211,7 @@ function App() {
  	useTabHistory(shownTab, showTab, name => FIXED_TABS.includes(name) || name === ERD_TAB || linkTabs.labels.includes(name));
  	const pendingDataCreate = useRef<{ kind: DataKind; ids: Set<string>; version: number } | undefined>(undefined);
  	const scriptRef = useRef<CodeEditorHandle>(null);
@@ -73,13 +100,58 @@ index 6998412..4c79959 100644
  
  	useEffect(() => {
  		const onMessage = (e: MessageEvent<ToWebview>) => {
-@@ -321,6 +345,32 @@ function App() {
+@@ -252,12 +282,27 @@ function App() {
+ 	// eslint-disable-next-line react-hooks/exhaustive-deps -- outline·data 객체는 매 렌더 새로 만들어짐
+ 	useEffect(() => { if (remap) { outline.remap(remap.to); data.remap(remap.to); } }, [remap]);
+ 	const openEventHandler = useEventHandler({ doc, defs: defs?.defs, events, scriptRef, editAttr, showScript: () => setActiveTab('Script') });
+-	const { openSubmissionEditor, openDataPopup, openDataEditor, openGridCells, openImagePicker, openEditor, editors } = useEditorPopups(openEventHandler, () => {
++	const revealSubmissions = () => {
+ 		const submissionRoot = dataRoots.find(n => n.index === -1);
+ 		if (submissionRoot) { data.reveal([submissionRoot]); }
++	};
++	const { openSubmissionEditor, openDataPopup, openDataEditor, openGridCells, openImagePicker, openEditor, editors } = useEditorPopups(openEventHandler, revealSubmissions);
++	// 따로 된 팝업 창이 부르는 것: Submission 이벤트 Script 열기, Submission 목록 펼치기(매 렌더 최신 값으로)
++	registerCall('eventHandler', (index: number, eventName: string, current?: string) => {
++		const target = root && nodeAt(root, index);
++		if (target) { openEventHandler(target, eventName, current); }
+ 	});
++	registerCall('revealSubmissions', revealSubmissions);
+ 	const dataContext = (e: MouseEvent<HTMLDivElement>, n: XmlNode) => {
+-		if (n.index !== -1 && n.index !== dataCollection?.index) { return; }
++		// 항목(submission·dataList·dataMap…)은 '편집' 하나: 더블클릭과 같다
++		if (n.index !== -1 && n.index !== dataCollection?.index) {
++			e.preventDefault();
++			// 편집할 수 있는 것(submission, id 가 있는 dataList·dataMap…)만. 그 밖(키 줄 등)은 메뉴 없음
++			if (!isXf(n, 'submission') && !(isDataNode(n) && n.attrs.id)) { return; }
++			setSelected(n.index);
++			setDataMenu({ x: e.clientX, y: e.clientY, index: n.index, mergeOnly: true, edit: true });
++			return;
++		}
+ 		e.preventDefault();
+ 		setSelected(n.index);
+ 		setDataMenu({ x: e.clientX, y: e.clientY, index: n.index });
+@@ -292,7 +337,7 @@ function App() {
+ 		setSelected(index);
+ 		if (isGrid) {
+ 			const list = dataCollection?.children.find(c => isWs(c, 'dataList') && `data:${c.attrs.id}` === value);
+-			if (list) { setGridBind({ grid: index, list: list.index }); }
++			if (list && !popOut('gridBind', 'gridBind', { grid: index, list: list.index })) { setGridBind({ grid: index, list: list.index }); }
+ 			return;
+ 		}
+ 		post({ type: 'setAttr', version: doc.version, index, name: 'ref', value });
+@@ -321,6 +366,38 @@ function App() {
  		setDataMenu({ x, y, index, mergeOnly: true, pasteAt, wrap });
  		return true;
  	};
 +	/** 우클릭한 노드 */
 +	const menuNode = dataMenu && body && dataMenu.index >= 0 ? nodeAt(body, dataMenu.index) : undefined;
 +	const menuEvents = menuNode ? eventsOf(menuNode) : [];
++	/** 고른 컴포넌트에 화면(body) 안의 부모가 있는지 */
++	const canSelectParent = () => {
++		const path = root && selected !== undefined ? pathTo(root, selected) : undefined;
++		const at = path?.findIndex(n => n === body) ?? -1;
++		return !!path && at >= 0 && path.length - 1 > at;
++	};
 +	/** 우클릭한 노드에 바인딩된 dataList·dataMap */
 +	const menuBindings = useMemo(() => {
 +		if (!menuNode) { return []; }
@@ -106,16 +178,33 @@ index 6998412..4c79959 100644
  	const canvasContext = (index: number, x: number, y: number, cssRules?: number[]) => {
  		const path = body && pathTo(body, index);
  		const grid = path?.filter(n => isWs(n, 'gridView')).at(-1), clicked = path?.at(-1);
-@@ -370,7 +420,7 @@ function App() {
+@@ -333,7 +410,8 @@ function App() {
+ 		// 여러 칸을 골라 둔 채 그 안에서 열었으면 고른 칸들, 아니면 누른 칸
+ 		const multi = !!clicked && (!!cell || clicked === grid) && keepsSelection(clicked.index), picked = multi ? targets(useEditorStore.getState()) : cell ? [cell] : [];
+ 		const column = grid && path && isWs(path.at(-1), 'column') ? path.at(-1) : undefined;
+-		if (!multi) { setSelected(grid ? grid.index : cell!.index); }
++		// 열에서 열었으면 그 열을 고른다(그리드 전체가 골라져 헷갈렸다)
++		if (!multi) { setSelected(column ? column.index : grid ? grid.index : cell!.index); }
+ 		setDataMenu({ x, y, cssRules, index: (grid ?? cell)!.index, merge: cell ? canMerge() : undefined, unmerge: cell ? picked.map(n => n.index) : undefined, mergeOnly: !grid,
+ 			wrap: clicked === grid ? wrapTarget(index) : undefined,
+ 			pasteAt: pasteTarget(cell && !multi ? cell.index : index),
+@@ -368,9 +446,13 @@ function App() {
+ 						title={`탭을 ${otherSide === 'top' ? '위' : '아래'}로`} aria-label={`탭을 ${otherSide === 'top' ? '위' : '아래'}로`} onClick={() => setTabPosition(otherSide)} /></>} beforePinned={<><button className={`tab-jsapi codicon codicon-symbol-method${jsApiOpen ? ' active' : ''}`}
+ 							title={jsApiOpen ? 'JS API 접기' : 'JS API 펼치기 (공통 JS·WebSquare API)'} aria-label="JS API" aria-expanded={jsApiOpen} draggable={false} disabled={shownTab !== 'Script' || !doc} onClick={() => setJsApiOpen(!jsApiOpen)} /><button className="tab-grid-create codicon codicon-table" title="그리드 만들기" aria-label="그리드 만들기" disabled={shownTab !== 'Design' || !body || !doc} onClick={() => {
  								const target = root && insertTarget(root, selected === undefined ? undefined : pathTo(root, selected));
- 								if (target && doc) { setGridCreate({ target, version: doc.version }); }
+-								if (target && doc) { setGridCreate({ target, version: doc.version }); }
++								if (target && doc) {
++									const lists = dataCollection?.children.filter(n => isWs(n, 'dataList') && !!n.attrs.id) ?? [];
++									// IntelliJ: 팝업을 디자인 탭 밖의 따로 된 창으로(가운데 하위 트리는 필요 없어 뺀다)
++									if (!popOut('gridCreate', 'gridCreate', { target: { ...target, children: [], frame: undefined }, lists, version: doc.version })) { setGridCreate({ target, version: doc.version }); }
++								}
  							}} /><button className="tab-run codicon codicon-play" title="현재 화면 브라우저로 보기" aria-label="현재 화면 브라우저로 보기" draggable={false} disabled={shownTab !== 'Design' || !body}
 -							onClick={() => { const page = pageSnapshot(styles?.css, styles?.imports); if (page) { previewStyles.current = styles; post({ type: 'openInBrowser', ...page }); } }} /></>} pinned={[ERD_TAB]} pinnedIcons={{ [ERD_TAB]: 'type-hierarchy' }} keepMounted={['Design', 'Script', 'Source', ERD_TAB, ...linkTabs.labels]} order={tabOrder} onReorder={setTabOrder} active={shownTab} onActive={showTab} hints={linkTabs.hints} keys={linkTabs.keys} onTabMenu={linkTabs.onTabMenu} onAdd={() => post({ type: 'addTab' })} items={{
 +							onClick={() => { const page = pageSnapshot(styles?.css, styles?.imports); if (page) { previewStyles.current = styles; post({ type: 'openInBrowser', ...page }); } }} /></>} pinned={[ERD_TAB]} pinnedIcons={{ [ERD_TAB]: 'type-hierarchy' }} keepMounted={['Design', 'Script', 'Source', ERD_TAB, ...linkTabs.labels]} order={tabOrder} onReorder={setTabOrder} active={shownTab} onActive={showTab} hints={linkTabs.hints} keys={linkTabs.keys} onTabMenu={linkTabs.onTabMenu} items={{
  						// 숨겨도 상태·DOM을 두고(돌아올 때 다시 그리지 않음) 숨은 동안의 갱신은 낮은 우선순위로 미리 그린다. 숨은 동안 효과(관찰자·키 입력)는 멈춘다
  						Design: <Activity mode={shownTab === 'Design' ? 'visible' : 'hidden'}>{doc?.error ? <p className="error">{doc.error}</p>
  							: body && defs ? <Group orientation="horizontal" className="design-layout">
-@@ -390,7 +440,8 @@ function App() {
+@@ -390,7 +472,8 @@ function App() {
  							: head && doc ? <InfoPane head={head} onAttr={(name, value) => editAttr(name, value, head.index)}
  								onHistory={rows => post({ type: 'editHistory', version: doc.version, index: head.index, rows })} />
  							: doc ? <EmptyState kind="warning">head가 없는 화면입니다.</EmptyState> : LOADING,
@@ -125,7 +214,7 @@ index 6998412..4c79959 100644
  						Script: doc ? <Group orientation="horizontal" className="script-layout"
  							onLayoutChanged={(_, meta) => { if (meta.isUserInteraction) { useEditorStore.getState().setJsApiWidth(Math.round(jsApiPixels.current)); } }}>
  							<Panel key="script-code" id="script-code" minSize={200}>
-@@ -405,7 +456,7 @@ function App() {
+@@ -405,7 +488,7 @@ function App() {
  								</aside>
  							</Panel>}
  						</Group> : LOADING,
@@ -134,10 +223,21 @@ index 6998412..4c79959 100644
  						...linkTabs.items,
  					}} />
  				</div>
-@@ -438,6 +489,28 @@ function App() {
+@@ -430,7 +513,8 @@ function App() {
+ 			</Panel>
+ 		</Group>
+ 		{dataMenu && <Menu key={`${dataMenu.x},${dataMenu.y}`} x={dataMenu.x} y={dataMenu.y} onClose={() => setDataMenu(undefined)}>
+-				{dataMenu.cssRules && <>
++				{/* IntelliJ(nativeMenu): CSS 보기는 뺐다(사용자 요청) */}
++				{dataMenu.cssRules && !nativeMenu && <>
+ 					<Submenu label="CSS 보기">
+ 						{dataMenu.cssRules.length ? dataMenu.cssRules.map(i => <button key={i} role="menuitem"
+ 							onClick={() => { setDataMenu(undefined); post({ type: 'openCss', rules: [i] }); }}>{styles?.rules?.[i].file.split(/[\\/]/).at(-1)}</button>)
+@@ -438,10 +522,36 @@ function App() {
  					</Submenu>
  					{(!dataMenu.mergeOnly || dataMenu.merge !== undefined || dataMenu.pasteAt !== undefined || dataMenu.wrap) && <div className="menu-separator" role="separator" />}
  				</>}
++				{dataMenu.edit && <button role="menuitem" onClick={() => { setDataMenu(undefined); const n = root && nodeAt(root, dataMenu.index); if (n) { openDataEditor(n); } }}>편집</button>}
 +				{menuEvents.length > 0 && (
 +					<Submenu label="이벤트">
 +						{menuEvents.map(e => <button key={e.name} role="menuitem" title={`Script: ${e.handler}`}
@@ -153,17 +253,33 @@ index 6998412..4c79959 100644
 +					</Submenu>
 +				)}
 +				{menuNode && (menuEvents.length > 0 || menuBindings.length > 0) && <div className="menu-separator" role="separator" />}
-+				{menuNode?.attrs.id && <button role="menuitem" title={`Script 에서 scwin.${menuNode.attrs.id} 를 처음 쓰는 자리로`}
++				{/* 이벤트가 없는 컴포넌트는 scwin.아이디 가 엉뚱한 자리(같은 이름으로 시작하는 다른 함수)로 간다 → 이벤트가 있을 때만 */}
++				{menuNode?.attrs.id && menuEvents.length > 0 && <button role="menuitem" title={`Script 에서 scwin.${menuNode.attrs.id} 를 처음 쓰는 자리로`}
 +					onClick={() => { setDataMenu(undefined); revealText('Script', scriptRef, `scwin.${menuNode.attrs.id}`); }}>
 +					Script 에서 찾기<span className="menu-hint">scwin.{menuNode.attrs.id}</span></button>}
 +				{menuNode?.attrs.id && <button role="menuitem" title="Source 탭에서 이 컴포넌트 자리로"
 +					onClick={() => { setDataMenu(undefined); revealText('Source', sourceRef, `id="${menuNode.attrs.id}"`); }}>
 +					Source 에서 보기</button>}
-+				{menuNode?.attrs.id && <div className="menu-separator" role="separator" />}
++				{menuNode && canSelectParent() && <button role="menuitem" title="고른 컴포넌트를 감싼 부모를 고릅니다"
++					onClick={() => { setDataMenu(undefined); useEditorStore.getState().selectParent(); }}>부모 선택<kbd>Ctrl+P</kbd></button>}
++				{menuNode && (menuNode.attrs.id || canSelectParent()) && <div className="menu-separator" role="separator" />}
  				{dataMenu.wrap && <button role="menuitem" disabled={!!dataMenu.wrap.problem} title={dataMenu.wrap.problem}
  					onClick={() => { setDataMenu(undefined); useEditorStore.getState().wrap(dataMenu.wrap!.indexes, dataMenu.wrap!.version); }}>그룹으로 감싸기</button>}
  				{dataMenu.mergeOnly ? null : dataMenu.grid ? (Object.keys(GRID_MENU) as (keyof typeof GRID_MENU)[]).filter(part => part !== 'columnLeft' || dataMenu.grid!.onColumn).map(part => <button key={part} role="menuitem" disabled={part === 'footer' && dataMenu.grid!.hasFooter}
-@@ -487,10 +560,6 @@ function App() {
+-					onClick={() => { if (doc) { post({ type: 'addGridPart', version: doc.version, index: dataMenu.index, part, at: dataMenu.grid!.at }); } setDataMenu(undefined); }}>
++					onClick={() => { if (doc) { post({ type: 'addGridPart', version: doc.version, index: dataMenu.index, part: part === 'rowAbove' ? 'row' : part, at: dataMenu.grid!.at, ...part === 'rowAbove' && { before: true } }); } setDataMenu(undefined); }}>
+ 					{part === 'column' && dataMenu.grid!.onColumn ? '오른쪽에 Column 추가' : GRID_MENU[part]}</button>).concat(dataMenu.grid.column ? [
+ 						<div key="column-separator" className="menu-separator" role="separator" />,
+ 						...(['left', 'right'] as const).map(dir => <button key={dir} role="menuitem" disabled={!dataMenu.grid!.column![dir]}
+@@ -480,23 +590,16 @@ function App() {
+ 				? <button key={item[0]} role="menuitem" onClick={() => {
+ 					setSettingsMenu(undefined);
+ 					// 테마 색 덮어쓰기는 웹뷰 팝업(settings.json은 팝업 안 링크로)
+-					if (item[0] === 'themeColors') { setThemeColors(true); } else { post({ type: 'settingsMenu', item: item[0] }); }
++					if (item[0] === 'themeColors') { if (!popOut('themeColors', 'themeColors', {})) { setThemeColors(true); } } else { post({ type: 'settingsMenu', item: item[0] }); }
+ 				}}>{item[1]}</button>
+ 				: <div key={i} className="menu-separator" role="separator" />)}
+ 			<div className="menu-separator" role="separator" />
  			{/* 웹뷰 안 설정: 바로 바꾸고 메뉴는 닫는다 */}
  			<button role="menuitemcheckbox" aria-checked={minimapOn} onClick={() => { setSettingsMenu(undefined); useEditorStore.getState().setMinimap(!minimapOn); }}>
  				<span className="menu-label"><span className={`codicon codicon-${minimapOn ? 'check' : 'blank'}`} />코드 미니맵</span></button>
@@ -173,4 +289,96 @@ index 6998412..4c79959 100644
 -				<span className="menu-label"><span className={`codicon codicon-${blameOn ? 'check' : 'blank'}`} />코드 Git blame</span></button>
  			<button role="menuitemcheckbox" aria-checked={jsApiDefault} title="Script 탭에서 JS API 패널을 처음부터 열어 둡니다. 화면마다 열고 닫은 상태는 따로 기억합니다" onClick={() => { setSettingsMenu(undefined); useEditorStore.getState().setJsApiPanel(!jsApiDefault); }}>
  				<span className="menu-label"><span className={`codicon codicon-${jsApiDefault ? 'check' : 'blank'}`} />JS API 패널</span></button>
- 			<div className="menu-separator" role="separator" />
+-			<div className="menu-separator" role="separator" />
+-			{/* 안내만 하는 줄(누를 수 없음): 코드 탭 단축키(포맷은 VS Code 기본 Shift+Alt+F와 겹치지 않게 IntelliJ 키) */}
+-			<div className="menu-hint">Format: Ctrl+Alt+L</div>
+-			<div className="menu-hint">Go to Symbol: Ctrl+Shift+O</div>
++			{/* IntelliJ: Format·Go to Symbol 안내는 뺐다(이 판에서 동작하지 않음) */}
+ 		</Menu>}
+ 		{themeColors && <Suspense><ThemeColorsEditor onClose={() => setThemeColors(false)} /></Suspense>}
+ 		<Toast />
+@@ -513,4 +616,83 @@ function App() {
+ 	</>);
+ }
+ 
+-createRoot(document.getElementById('root')!).render(<App />);
++/** 따로 된 창 안의 웹뷰(IntelliJ): 팝업 하나만 그린다. 창 크기는 처음 그린 크기에 맞춘다(ui/popOut.ts). */
++function PopupApp() {
++	const [open, setOpen] = useState<{ popup: string; props: Record<string, unknown> }>();
++	useEffect(() => {
++		const onMessage = (e: MessageEvent<{ type: string; popup?: string; props?: Record<string, unknown>; state?: object }>) => {
++			const m = e.data;
++			if ((m?.type === 'openPopup' || m?.type === 'popupSync') && m.state) { useEditorStore.setState(m.state); }
++			if (m?.type === 'openPopup' && m.popup) { setOpen({ popup: m.popup, props: m.props ?? {} }); }
++		};
++		window.addEventListener('message', onMessage);
++		post({ type: 'ready' });
++		return () => window.removeEventListener('message', onMessage);
++	}, []);
++	useEffect(() => {
++		if (!open) { return; }
++		// 늦게 불러오는 팝업(테마 색)도 있어 그려질 때까지 기다린다
++		let frame = 0, tries = 0;
++		const measure = () => {
++			const popup = document.querySelector('#root > .popup');
++			if (!popup && ++tries < 120) { frame = requestAnimationFrame(measure); return; }
++			const box = popup?.getBoundingClientRect();
++			post({ type: 'popupSize', width: Math.ceil(box?.width ?? 480), height: Math.ceil(box?.height ?? 360), title: popup?.getAttribute('aria-label') ?? '' } as unknown as ToExtension);
++			document.documentElement.dataset.popupWindow = 'fill';
++		};
++		frame = requestAnimationFrame(measure);
++		return () => cancelAnimationFrame(frame);
++	}, [open]);
++	return open ? <PopupBody popup={open.popup} props={open.props} /> : null;
++}
++
++const closeWindow = () => post({ type: 'closePopup' } as unknown as ToExtension);
++
++/** 따로 된 팝업 창: Submission 이벤트 Script 는 디자이너 웹뷰가 연다. 이름은 여기서도 같은 규칙으로 */
++const windowEventHandler = (target: XmlNode, eventName: string, current = target.attrs[`ev:${eventName}`]) => {
++	const handler = current?.trim() || (target.attrs.id && `scwin.${target.attrs.id}_${eventName}`) || undefined;
++	callDesigner('eventHandler', target.index, eventName, current);
++	return handler;
++};
++
++function PopupBody({ popup, props }: { popup: string; props: Record<string, unknown> }) {
++	const root = useEditorStore(s => s.doc?.root), version = useEditorStore(s => s.doc?.version);
++	if (popup === 'gridCreate') {
++		const p = props as { target: XmlNode; lists: XmlNode[]; version: number };
++		return <GridCreateDialog target={p.target} lists={p.lists} version={p.version} onClose={closeWindow} />;
++	}
++	if (popup === 'gridBind') {
++		const p = props as { grid: number; list: number };
++		const grid = root && nodeAt(root, p.grid), list = root && nodeAt(root, p.list);
++		if (!grid || !list) { return null; }
++		return <GridBindDialog gridId={grid.attrs.id ?? ''} listId={list.attrs.id ?? ''} columnCount={listColumns(list).length}
++			hasContent={grid.children.some(c => /:(header|gBody)$/.test(c.tag))} onClose={closeWindow}
++			onConfirm={(mode, extras) => { if (version !== undefined) { post({ type: 'bindGrid', version, index: grid.index, list: list.index, mode, extras }); } closeWindow(); }} />;
++	}
++	if (popup === 'themeColors') {
++		return <Suspense><ThemeColorsEditor onClose={closeWindow} /></Suspense>;
++	}
++	if (popup === 'editor') {
++		const wire = props.popup as WirePopup;
++		const initial: Popup = wire.kind === 'image' ? { ...wire, onPick: (value: string | undefined) => callDesigner(wire.onPick, value) } : wire;
++		return <EditorWindow initial={initial} />;
++	}
++	return null;
++}
++
++function EditorWindow({ initial }: { initial: Popup }) {
++	const { editors } = useEditorPopups(windowEventHandler, () => callDesigner('revealSubmissions'), { initial, close: closeWindow });
++	return editors;
++}
++
++if (inPopupWindow) { document.documentElement.dataset.popupWindow = 'measure'; }
++// IntelliJ: 내장 브라우저가 끌기를 못 해서 포인터로 흉내 낸다
++if ((window as unknown as { __wsSyntheticDrag?: boolean }).__wsSyntheticDrag) { installDragPolyfill(); }
++// IntelliJ: 브라우저 기본 우클릭 메뉴(페이지 소스 보기·인쇄)는 입력칸 밖에서 띄우지 않는다(팝업 창 포함)
++if (nativeMenu) {
++	window.addEventListener('contextmenu', e => {
++		const el = e.composedPath()[0] as HTMLElement;
++		if (!el.closest?.('input, textarea, [contenteditable]') || el.closest('[data-wse]')) { e.preventDefault(); }
++	});
++}
++createRoot(document.getElementById('root')!).render(inPopupWindow ? <PopupApp /> : <App />);

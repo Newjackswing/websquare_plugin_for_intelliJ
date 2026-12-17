@@ -1,0 +1,23 @@
+diff --git a/src/webview/design/canvas.tsx b/src/webview/design/canvas.tsx
+index f170a39..ef9d983 100644
+--- a/src/webview/design/canvas.tsx
++++ b/src/webview/design/canvas.tsx
+@@ -1,4 +1,5 @@
+ import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
++import { nativePopups } from '../ui/popOut';
+ import { createPortal } from 'react-dom';
+ import { clsx } from 'clsx';
+ import type { ComponentDef, CssRuleSource } from '../../core/protocol';
+@@ -228,6 +229,12 @@ export function Canvas({ body, dataCollection, defs, sheets, styleRules, selecte
+ 						// 그리드 칸(헤더·본문·footer·subTotal 모두): 문구 아래 자주 고치는 속성. 문구 칸이 없는 inputType(checkbox 등)이어도 연다
+ 						const cellPath = n && pathTo(body, n.index);
+ 						const gridCell = !!n && localName(n.tag) === 'column' && !!cellPath?.some(a => localName(a.tag) === 'gridView');
++						// IntelliJ: 캔버스 안에 그리는 칸 편집 상자 대신 칸 속성 표(따로 된 창)를 연다 — 다른 팝업과 같게, 탭이 작아도 잘리지 않게
++						if (gridCell && nativePopups()) {
++							const grid = cellPath!.filter(a => localName(a.tag) === 'gridView').at(-1)!;
++							onOpenEditor?.(grid.index);
++							return;
++						}
+ 						const t = n && (textTarget(n, defOf(n, defs)) ?? (gridCell ? { index: n.index, attr: 'value', value: n.attrs.value } : undefined));
+ 						const p = page.current;
+ 						if (el && n && t && p) {

@@ -1,0 +1,124 @@
+diff --git a/src/webview/ui/dragPolyfill.ts b/src/webview/ui/dragPolyfill.ts
+new file mode 100644
+index 0000000..086878f
+--- /dev/null
++++ b/src/webview/ui/dragPolyfill.ts
+@@ -0,0 +1,118 @@
++// IntelliJ: HTML 끌어놓기를 포인터로 흉내 낸다.
++//
++// IntelliJ 내장 브라우저(JCEF, 화면 밖 그리기 방식)는 끌기를 시작하지 못한다(startDragging 이
++// 늘 false). 그래서 팔레트 끌어 넣기, 컴포넌트 옮기기, dataList·키를 컴포넌트에 끌어 놓기가
++// 모두 안 됐다. 원래 코드(onDragStart·onDragOver·onDrop)는 그대로 두고, 포인터 움직임으로
++// 같은 이름의 끌기 이벤트를 만들어 보낸다. 끌기 자료는 직접 만든 DataTransfer 에 담긴다.
++//
++// 호스트가 켤 때만(__wsSyntheticDrag) 동작한다. VS Code·브라우저에서는 원래 끌기 그대로.
++
++/** 이만큼 움직여야 끌기로 본다(클릭과 구분) */
++const THRESHOLD = 5;
++
++export function installDragPolyfill(): void {
++	let pending: { el: HTMLElement; x: number; y: number; pointerId: number } | undefined;
++	let drag: { source: HTMLElement; dt: DataTransfer; over?: Element; allowed: boolean; ghost: HTMLElement; userSelect: string } | undefined;
++
++	/** 그림자 DOM(캔버스) 안까지 내려가 그 자리의 요소 */
++	const deepAt = (x: number, y: number): Element | null => {
++		let el = document.elementFromPoint(x, y);
++		while (el?.shadowRoot) {
++			const inner = el.shadowRoot.elementFromPoint(x, y);
++			if (!inner || inner === el) { break; }
++			el = inner;
++		}
++		return el;
++	};
++	const fire = (type: string, target: EventTarget, e: { clientX: number; clientY: number; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean; metaKey?: boolean }, dt: DataTransfer, relatedTarget?: EventTarget | null) => {
++		const ev = new DragEvent(type, {
++			bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, screenX: e.clientX, screenY: e.clientY,
++			ctrlKey: !!e.ctrlKey, shiftKey: !!e.shiftKey, altKey: !!e.altKey, metaKey: !!e.metaKey, dataTransfer: dt, relatedTarget: relatedTarget ?? null,
++		});
++		target.dispatchEvent(ev);
++		return ev;
++	};
++	const finish = () => {
++		if (!drag) { return; }
++		drag.ghost.remove();
++		document.body.style.userSelect = drag.userSelect;
++		document.body.style.cursor = '';
++		drag = undefined;
++	};
++	const cancel = (e: { clientX: number; clientY: number }) => {
++		if (!drag) { return; }
++		if (drag.over) { fire('dragleave', drag.over, e, drag.dt); }
++		fire('dragend', drag.source, e, drag.dt);
++		finish();
++	};
++	/** 끌기를 마친 뒤 따라오는 클릭은 버린다(놓은 자리의 컴포넌트가 골라지지 않게) */
++	const swallowClick = () => {
++		const stop = (e: Event) => { e.stopImmediatePropagation(); e.preventDefault(); };
++		window.addEventListener('click', stop, { capture: true, once: true });
++		setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 0);
++	};
++
++	// 브라우저의 진짜 끌기는 막는다(시작해도 바로 취소되고, 원래 코드가 두 번 받는다)
++	for (const type of ['dragstart', 'dragend'] as const) {
++		window.addEventListener(type, e => { if (e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true });
++	}
++
++	window.addEventListener('pointerdown', e => {
++		if (drag || e.button !== 0 || !e.isPrimary) { return; }
++		const path = e.composedPath();
++		const first = path[0];
++		// 입력칸 안의 끌기는 글자 고르기. 캔버스에 그린 컴포넌트(data-wse)의 input 은 미리보기 모양일 뿐이라 끌 수 있다
++		if (first instanceof Element && first.closest('input, textarea, select, [contenteditable="true"]') && !first.closest('[data-wse]')) { return; }
++		const el = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.getAttribute('draggable') === 'true');
++		pending = el ? { el, x: e.clientX, y: e.clientY, pointerId: e.pointerId } : undefined;
++	}, { capture: true });
++
++	window.addEventListener('pointermove', e => {
++		if (pending && !drag) {
++			if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < THRESHOLD) { return; }
++			const { el, x, y } = pending;
++			pending = undefined;
++			const dt = new DataTransfer();
++			if (fire('dragstart', el, { ...e, clientX: x, clientY: y }, dt).defaultPrevented) { return; }
++			// 브라우저 끌기처럼: 시작하면 그 포인터의 다른 처리(칸 범위 고르기, 트리 끌기)는 멈춘다
++			el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, composed: true, pointerId: e.pointerId }));
++			const ghost = document.createElement('div');
++			ghost.className = 'ws-drag-ghost';
++			ghost.textContent = (dt.getData('text/plain') || el.textContent || '').trim().slice(0, 40) || '끌기';
++			Object.assign(ghost.style, { position: 'fixed', zIndex: '10000', pointerEvents: 'none', padding: '2px 8px', borderRadius: '4px', fontSize: '12px',
++				background: 'var(--vscode-editorWidget-background, #333)', color: 'var(--vscode-foreground, #ddd)', border: '1px solid var(--vscode-focusBorder, #007fd4)', opacity: '.9' });
++			document.body.append(ghost);
++			drag = { source: el, dt, allowed: false, ghost, userSelect: document.body.style.userSelect };
++			document.body.style.userSelect = 'none';
++			getSelection()?.removeAllRanges();
++		}
++		if (!drag) { return; }
++		e.stopImmediatePropagation();
++		e.preventDefault();
++		drag.ghost.style.left = `${e.clientX + 12}px`;
++		drag.ghost.style.top = `${e.clientY + 12}px`;
++		const target = deepAt(e.clientX, e.clientY);
++		if (target !== drag.over) {
++			if (drag.over) { fire('dragleave', drag.over, e, drag.dt, target); }
++			if (target) { fire('dragenter', target, e, drag.dt, drag.over); }
++			drag.over = target ?? undefined;
++		}
++		drag.allowed = !!target && fire('dragover', target, e, drag.dt).defaultPrevented;
++		document.body.style.cursor = drag.allowed ? 'copy' : 'no-drop';
++	}, { capture: true });
++
++	window.addEventListener('pointerup', e => {
++		pending = undefined;
++		if (!drag) { return; }
++		e.stopImmediatePropagation();
++		const { over, allowed, dt, source } = drag;
++		if (over && allowed) { fire('drop', over, e, dt); } else if (over) { fire('dragleave', over, e, dt); }
++		fire('dragend', source, e, dt);
++		finish();
++		swallowClick();
++	}, { capture: true });
++
++	window.addEventListener('pointercancel', e => { if (e.isTrusted) { pending = undefined; cancel(e); } }, { capture: true });
++	window.addEventListener('keydown', e => { if (drag && e.key === 'Escape') { e.stopImmediatePropagation(); cancel({ clientX: 0, clientY: 0 }); } }, { capture: true });
++	window.addEventListener('blur', () => cancel({ clientX: 0, clientY: 0 }));
++}

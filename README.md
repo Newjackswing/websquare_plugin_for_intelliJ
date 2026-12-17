@@ -16,6 +16,7 @@
 WebSquare5 화면 XML 을 IntelliJ IDEA 2025.3 에서 편집하는 플러그인입니다.
 
 Eclipse WebSquare Studio 플러그인을 IntelliJ 용으로 다시 만들었습니다.
+IntelliJ IDEA 2025.3 버전에서만 테스트를 진행하여 이외 버전에서 생기는 문제는 Issue 에 남겨주세요.
 
 IntelliJ IDEA 2025.3 이외 버전에서 발생하는 문제는 Issue 에 남겨주세요
 
@@ -30,7 +31,7 @@ IntelliJ IDEA 2025.3 이외 버전에서 발생하는 문제는 Issue 에 남겨
 | WebSquare | 설치된 **WebSquare Studio 폴더**(컴포넌트 정의·API 문서를 여기서 읽습니다) |
 | JavaScript 플러그인 | 있으면 `<script>` 를 JavaScript 로 다루고 JS 자동완성을 씁니다. 없어도 나머지는 동작합니다 |
 
-현재 버전: **0.0.1** (`gradle.properties` 의 `pluginVersion`)
+현재 버전: **0.0.2** (`gradle.properties` 의 `pluginVersion`)
 
 ## 설치
 
@@ -62,7 +63,9 @@ ForWebsquare5 웹뷰를 JCEF 로 띄웁니다. 웹뷰 안에 Design·Info·Scrip
 - **팔레트**에서 컴포넌트를 골라 캔버스나 Outline 에 넣고, **Outline** 에서 구조를 보고 옮깁니다
 - **Property / Event / Style** 패널에서 속성을 고치면 XML 에 바로 반영됩니다
 - **Data(DataCollection) / Submission** 편집, 그리드 만들기 대화상자
-- 캔버스·Outline 에서 우클릭하면 메뉴가 나옵니다
+- 캔버스·Outline 에서 우클릭하면 메뉴가 나옵니다(IntelliJ 메뉴). `Ctrl+P` 는 부모 선택
+- 팝업(그리드 만들기·Submission·DataList 편집·칸 속성 표 등)은 따로 된 **모달 창**으로 뜹니다
+- 팔레트·Data 트리에서 캔버스로 **끌어놓기**가 됩니다(내장 브라우저가 못 하는 HTML 끌기를 흉내 냄)
 - **JS API 패널** — 공통 JS 의 함수 목록입니다. 공통 JS 는
   `websquare/config.xml` 의 `<engine><module>` 과 화면 `<head>` 에서
   `<script src="...">` 로 불러온 JS 입니다. 누르면 정의 자리를 IDE 에서 엽니다
@@ -143,7 +146,6 @@ XML 원문을 IntelliJ 에디터로 편집합니다.
 - **ERD(사용 테이블)** — 탭에 "기능 미구현" 만 나옵니다
 - **웹뷰 안 Script·Source 탭의 코드 지능** — 자동완성·호버·정의 이동·검사가
   없습니다. 하단의 IntelliJ Script·Source 탭을 쓰십시오
-- **웹뷰 설정 메뉴의 `Format: Ctrl+Alt+L` 안내** — 웹뷰 안에서는 동작하지 않습니다
 - **브라우저 미리보기 자동 새로고침**
 - 미리보기에서 스크립트·데이터·서버 통신은 동작하지 않습니다
 

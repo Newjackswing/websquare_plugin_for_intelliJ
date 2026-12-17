@@ -64,6 +64,10 @@ public final class WsLinkManagerPanel {
         @Nullable String error;
         @Nullable Map<String, List<VirtualFile>> candidates;
         boolean loadingCandidates;
+        /** 스크롤 위치. 다시 그리거나 탭을 다시 만들어도 보던 자리에 머뭅니다. */
+        int scrollY;
+        /** 흐름을 마지막으로 구한 시각(새로 고침이 됐는지 보이게). */
+        @Nullable String flowTime;
         /** 지금 보이는 패널을 다시 그리는 것. 백그라운드 작업이 끝났을 때 옛 패널 대신 이걸 부릅니다. */
         @Nullable Runnable refresh;
 
@@ -150,7 +154,13 @@ public final class WsLinkManagerPanel {
         c.fill = GridBagConstraints.BOTH;
         rows.add(new JBPanel<>(), c);
 
-        root.add(new JBScrollPane(rows), BorderLayout.CENTER);
+        JBScrollPane scroll = new JBScrollPane(rows);
+        root.add(scroll, BorderLayout.CENTER);
+        int keep = state.scrollY;
+        SwingUtilities.invokeLater(() -> {
+            scroll.getVerticalScrollBar().setValue(keep);
+            scroll.getVerticalScrollBar().addAdjustmentListener(e -> state.scrollY = e.getValue());
+        });
         root.revalidate();
         root.repaint();
     }
@@ -275,7 +285,11 @@ public final class WsLinkManagerPanel {
             head.add(tip(new ActionLink("새로 고침", (ActionListener) e -> {
                 state.flows = null;
                 loadFlows();
+                // 찾는 동안 "흐름을 찾는 중…" 이 보이게 바로 다시 그립니다. 예전엔
+                // 끝날 때까지 그대로여서 눌러도 반응이 없는 것처럼 보였습니다.
+                state.refresh();
             }), "자바·매퍼 XML 을 고친 뒤 흐름을 다시 구합니다"));
+            if (state.flowTime != null) head.add(dim(state.flowTime + " 에 구함"));
         }
         head.setBorder(JBUI.Borders.compound(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.emptyBottom(2)));
         box.add(head, c);
@@ -498,6 +512,7 @@ public final class WsLinkManagerPanel {
                 if (flows != null) {
                     state.flows = flows;
                     state.flowSignature = signature;
+                    state.flowTime = java.time.LocalTime.now().withNano(0).toString();
                 }
             }
 
